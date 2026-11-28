@@ -301,6 +301,28 @@ class CheckTests(WebCase):
         self.assertEqual(r.status_code, 422)
         self.assertNotIn(KEY, r.text)
 
+    def test_overview_aggregates_open_and_fixed_findings_per_owner(self):
+        self.sign_up()
+        empty = self.client.get("/api/overview").json()
+        self.assertEqual((empty["checks"], empty["findings"]), (0, []))
+        r, _ = self.start()
+        self.finish(r.json()["id"])
+        report_only = self.client.get("/api/overview").json()
+        self.assertTrue(report_only["findings"])
+        self.assertTrue(all(f["fixed"] is None for f in report_only["findings"]))     # no fix agent on Report
+        self.assertGreater(report_only["open_counts"]["critical"], 0)
+        self.store.set_plan("owner@example.test", "agent")
+        r, _ = self.start(tier="agent")
+        self.finish(r.json()["id"])
+        o = self.client.get("/api/overview").json()
+        agent_findings = [f for f in o["findings"] if f["tier"] == "agent"]
+        self.assertTrue(agent_findings and all(f["fixed"] is True for f in agent_findings))
+        self.assertEqual(o["findings"][-1]["fixed"], True)                           # open first, fixed last
+        intruder = self.other_client()
+        self.sign_up("intruder@example.test", client=intruder)
+        self.assertEqual(intruder.get("/api/overview").json()["findings"], [])
+        self.assertEqual(TestClient(self.asgi, base_url=ORIGIN).get("/api/overview").status_code, 401)
+
     def test_restart_marks_orphans_interrupted(self):
         self.sign_up()
         user = self.store.authenticate("owner@example.test", PASSWORD)

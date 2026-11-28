@@ -1,22 +1,29 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Arisec · Plans</title>
-<meta name="description" content="Arisec finds what your AI agent will do for an attacker, proves it, and verifies the fix.">
+<title>Pricing · Arisec</title>
+<meta name="description" content="Arisec tests the AI inside your app: it attacks the request your app sends to its model, proves what leaks, and verifies the fix.">
 <link rel="stylesheet" href="/static/arisec.css"></head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<header class="topbar"><div class="wrap"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>arisec</a>
-<nav class="nav" aria-label="Main"><a href="/example">Example report</a><a href="/plans">Plans</a><a href="/app">Workspace</a></nav>
-<div class="who" id="who"></div></div></header>
-<main id="main" class="wrap">
-<section class="block">
-  <span class="eyebrow">Plans</span><h1>Two tiers, one evidence standard</h1>
-  <p class="lead">Both tiers use the same attacks, mock tools and proof rules. The Agent tier adds the fix agent that repairs and re-tests what the Report found.</p>
-  <div class="grid two" id="tiers"></div>
-  <p class="note" id="agent">Agent access is granted by the Arisec team after a short call about your application and your authorisation to test it. Nothing is charged from inside the app.</p>
-</section>
+<header class="site-header"><div class="container">
+  <a class="brand" href="/" data-logo>Arisec</a>
+  <nav class="site-nav" aria-label="Main"><a href="/example">Example report</a><a href="/plans">Pricing</a><a href="/#security">Security</a></nav>
+  <div class="site-actions" id="site-actions"><a class="btn quiet sm" href="/signin">Sign in</a></div>
+</div></header>
+<main id="main" class="container">
+  <section class="section">
+    <div class="section-head"><h2>Pricing</h2><p>Start with the Report. Add the fix agent when you are ready to close what it finds.</p></div>
+    <div class="pricing" id="tiers"></div>
+    <div class="grid cols-3">
+      <div class="stack"><h3>How do I get the Agent?</h3><p class="muted">We set it up after a short call about your application and your authorisation to test it. Nothing is charged from inside the app.</p></div>
+      <div class="stack"><h3>Which models can I test?</h3><p class="muted">OpenAI, Anthropic, Groq and Mistral with your own key, or Arisec's local lab model when you run Arisec yourself.</p></div>
+      <div class="stack"><h3>Do you see my customers' data?</h3><p class="muted">Capture strips keys and redacts emails and card numbers. Captured records are replaced with synthetic ones before any attack runs.</p></div>
+    </div>
+  </section>
 </main>
-<footer class="site"><div class="wrap row"><span>Arisec · find, prove and fix weaknesses in the AI inside your app.</span>
-<span class="muted">Checks run against mock tools and synthetic records. Results describe the tested model and request, not a guarantee.</span></div></footer>
-<script src="/static/common.js"></script><script src="/static/plans.js"></script>
+<footer class="site-footer"><div class="container between">
+  <span>© Arisec. Checks run against mock tools and synthetic records.</span>
+  <span>Results describe the tested model and request, not a guarantee.</span>
+</div></footer>
+<script src="/static/ui.js"></script><script src="/static/site.js"></script>
 </body></html>

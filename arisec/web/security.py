@@ -63,6 +63,9 @@ class SecurityMiddleware:
                 (b"cross-origin-opener-policy", b"same-origin")]
         if scope["path"].startswith("/api/") and not any(k.lower() == b"cache-control" for k, _ in out):
             out.append((b"cache-control", b"no-store"))
+        elif not scope["path"].startswith("/api/"):
+            # Pages and assets revalidate (ETag) so a new release is never mixed with an old script.
+            out = [(k, v) for k, v in out if k.lower() != b"cache-control"] + [(b"cache-control", b"no-cache")]
         if self.secure_cookies:
             out.append((b"strict-transport-security", b"max-age=31536000; includeSubDomains"))
         return out

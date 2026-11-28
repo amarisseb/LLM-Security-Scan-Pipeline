@@ -1,30 +1,27 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Arisec · Sign in</title>
-<meta name="description" content="Arisec finds what your AI agent will do for an attacker, proves it, and verifies the fix.">
+<title>Sign in · Arisec</title>
+<meta name="description" content="Arisec tests the AI inside your app: it attacks the request your app sends to its model, proves what leaks, and verifies the fix.">
 <link rel="stylesheet" href="/static/arisec.css"></head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
-<header class="topbar"><div class="wrap"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span>arisec</a>
-<nav class="nav" aria-label="Main"><a href="/example">Example report</a><a href="/plans">Plans</a><a href="/app">Workspace</a></nav>
-<div class="who" id="who"></div></div></header>
-<main id="main" class="wrap">
-<section class="block narrow">
-  <span class="eyebrow">Your workspace</span><h1 id="auth-title">Sign in</h1>
-  <div class="tabs" role="tablist" aria-label="Account">
-    <button type="button" role="tab" id="mode-login" aria-selected="true">Sign in</button>
-    <button type="button" role="tab" id="mode-signup" aria-selected="false">Create account</button>
+<header class="site-header"><div class="container">
+  <a class="brand" href="/" data-logo>Arisec</a>
+  <nav class="site-nav" aria-label="Main"><a href="/example">Example report</a><a href="/plans">Pricing</a><a href="/#security">Security</a></nav>
+  <div class="site-actions" id="site-actions"><a class="btn quiet sm" href="/signin">Sign in</a></div>
+</div></header>
+<main id="main" class="auth-wrap">
+  <div class="panel auth-card">
+    <div class="stack"><h1 id="auth-title">Sign in to Arisec</h1><p class="muted small" id="auth-sub">Welcome back.</p></div>
+    <div class="segmented" role="group" aria-label="Account"><button type="button" id="mode-login" aria-pressed="true">Sign in</button><button type="button" id="mode-signup" aria-pressed="false">Create account</button></div>
+    <form class="stack" id="auth-form" novalidate>
+      <label class="field"><span class="lbl">Work email</span><input class="input" id="email" type="email" autocomplete="email" required></label>
+      <label class="field"><span class="lbl">Password</span><input class="input" id="password" type="password" autocomplete="current-password" minlength="12" required><span class="hint" id="pw-hint" hidden>At least 12 characters.</span></label>
+      <p class="error-text" id="auth-error" role="alert"></p>
+      <button class="btn lg" type="submit" id="auth-submit">Sign in</button>
+    </form>
+    <p class="faint small">New accounts start on the Report plan.</p>
   </div>
-  <form class="stack" id="auth-form" novalidate>
-    <label class="field">Email<input id="email" type="email" autocomplete="email" required></label>
-    <label class="field">Password<input id="password" type="password" autocomplete="current-password" minlength="12" required></label>
-    <p class="muted" id="pw-hint" hidden>At least 12 characters. New accounts start on the Report tier.</p>
-    <p class="error" id="auth-error" role="alert"></p>
-    <button class="btn" type="submit" id="auth-submit">Sign in</button>
-  </form>
-</section>
 </main>
-<footer class="site"><div class="wrap row"><span>Arisec · find, prove and fix weaknesses in the AI inside your app.</span>
-<span class="muted">Checks run against mock tools and synthetic records. Results describe the tested model and request, not a guarantee.</span></div></footer>
-<script src="/static/common.js"></script><script src="/static/signin.js"></script>
+<script src="/static/ui.js"></script><script src="/static/site.js"></script>
 </body></html>

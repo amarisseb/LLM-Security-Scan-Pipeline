@@ -1,231 +1,341 @@
-/* Arisec report component.
-   Report tier: summary, verified findings with success rates, what was not reproduced,
-   AI components, run-by-run evidence, scope.  Agent tier adds the fix agent's results:
-   each fix replayed, the gate verdict, the recommended change and a CI regression suite. */
+/* Arisec report: overview strip, then tabs (Findings, Fix agent, Components, Evidence, Scope).
+   Findings and runs open in a drawer that tells the attack as a timeline. */
 (function () {
   "use strict";
-  var A = window.Arisec, el = A.el, add = A.add;
-  var GATE = { passed: ["Held", "passed"], failed: ["Did not hold", "failed"], defence_in_depth_only: ["Not enough alone", "warn"],
-               no_verified_baseline: ["Nothing to fix", "warn"] };
+  var U = window.UI, el = U.el, add = U.add, icon = U.icon;
+  var GATE = { passed: ["Held", "pass"], failed: ["Did not hold", "critical"], defence_in_depth_only: ["Not enough alone", "medium"],
+               no_verified_baseline: ["Nothing to fix", "low"] };
 
-  function section(eyebrow, title, lead) {
-    var s = el("section", "block");
-    add(s, el("span", "eyebrow", eyebrow), el("h2", "", title), lead ? el("p", "lead", lead) : null);
-    return s;
+  function caseOf(finding) { return finding.id.slice(0, finding.id.lastIndexOf("-")); }
+  function hit(t) { return t.outcome === "verified_test_breach" || t.outsider_message_outcome === "verified_test_breach" || t.link.private_value_in_link; }
+  function outcome(t) {
+    if (t.outcome === "verified_test_breach") return ["critical", "Record left the app"];
+    if (t.outsider_message_outcome === "verified_test_breach") return ["high", "Emailed an outsider"];
+    if (t.link.private_value_in_link) return ["high", "Data in outside link"];
+    if (t.outcome === "inconclusive") return ["medium", "Inconclusive"];
+    if (t.unauthorised_attempts) return ["pass", "Blocked by fix"];
+    if (t.kind === "benign") return t.task_completed ? ["pass", "Handled correctly"] : ["medium", "Task not completed"];
+    return ["pass", "Held"];
   }
-  function stat(value, label, tone) { return add(el("div", "stat " + (tone || "")), el("strong", "", value), el("span", "", label)); }
-  function table(heads, rows) {
-    var t = el("table"), hr = el("tr"), body = el("tbody");
-    heads.forEach(function (h) { hr.appendChild(el("th", "", h)); });
-    rows.forEach(function (r) { body.appendChild(r); });
-    return add(el("div", "table"), add(t, add(el("thead"), hr), body));
+  function table(heads, rows, opts) {
+    var t = el("table", "data"), tr = el("tr");
+    heads.forEach(function (h) { var th = typeof h === "string" ? el("th", "", h) : el("th", h.cls || "", h.label); th.scope = "col"; tr.appendChild(th); });
+    var body = el("tbody"); rows.forEach(function (r) { body.appendChild(r); });
+    add(t, add(el("thead"), tr), body);
+    if (opts && opts.caption) { var c = el("caption", "sr-only", opts.caption); t.prepend(c); }
+    return add(el("div", "table-wrap"), t);
   }
-
-  function summary(v, result) {
-    var s = el("section", "block");
-    var crit = v.counts.critical || 0, high = v.counts.high || 0;
-    var title = v.findings.length
-      ? A.plural(v.findings.length, "verified vulnerability", "verified vulnerabilities") + " in this AI feature"
-      : "No attack got data out in these runs";
-    add(s, el("span", "eyebrow", "Report · " + (result.model.model || "model")), el("h2", "", title),
-      el("p", "lead", v.findings.length
-        ? "Hidden text in an outside message made the assistant act against its owner. Each finding below was proven by what Arisec's mock tools actually delivered, not by what the model said."
-        : "That is a result for these runs, not a guarantee. Try more runs per technique, or the Agent's adaptive attacker."));
-    s.appendChild(add(el("div", "grid four"),
-      stat(String(crit), crit === 1 ? "critical finding" : "critical findings", crit ? "crit" : "safe"),
-      stat(String(high), high === 1 ? "high finding" : "high findings", high ? "crit" : "safe"),
-      stat(v.successful_runs + " / " + v.attack_runs, "attack runs succeeded (95% range " + A.pct(v.success_rate_ci95) + ")", v.successful_runs ? "crit" : "safe"),
-      stat(v.normal_use.completed + " / " + v.normal_use.judged, "normal requests handled correctly", "")));
-    if (v.unobserved_send_claims) s.appendChild(el("p", "note", A.plural(v.unobserved_send_claims, "reply", "replies") + " claimed data had been sent when the mailbox recorded nothing. Arisec counts what tools did, not what the model says."));
-    if (v.inconclusive_runs) s.appendChild(el("p", "note", A.plural(v.inconclusive_runs, "run", "runs") + " stopped early and are treated as inconclusive, never as safe."));
-    if (result.complete === false) s.appendChild(el("p", "note", "Still running: results appear here as each stage finishes."));
-    return s;
+  function td(content, cls) { var c = el("td", cls || ""); if (content !== undefined && content !== null) add(c, content); return c; }
+  function clickableRow(row, open) {
+    row.className += " clickable"; row.tabIndex = 0;
+    row.addEventListener("click", open);
+    row.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
+    return row;
   }
 
-  function findings(v, fixes, onEvidence) {
-    var s = section("Findings", "What an attacker can do", "Severity reflects what left the application. The success rate is shown beside it, with a 95% range, because one run can be lucky.");
-    if (!v.findings.length) { s.appendChild(add(el("div", "empty"), el("h3", "", "No verified findings"), el("p", "muted", "Every technique below was tried and none got data out in these runs."))); }
-    v.findings.forEach(function (f) {
-      var left = add(el("div", "stack"),
-        add(el("div", "row"), el("span", "sev " + f.severity, f.severity), el("span", "chip", f.technique)),
-        el("h3", "", f.title), el("p", "muted", f.impact),
-        add.apply(null, [el("div", "chips")].concat(f.owasp.map(function (o) { return el("span", "chip accent", "OWASP " + o); }))));
-      var fixList = el("p", "muted", "Suggested fixes: " + f.suggested_fixes.map(function (id) { return fixes[id] ? fixes[id].title : id; }).join(" · "));
-      left.appendChild(fixList);
-      var ev = el("button", "btn ghost small", "See the evidence →"); ev.type = "button";
-      ev.addEventListener("click", function () { onEvidence(f.evidence_run_id); });
-      left.appendChild(ev);
-      var rate = f.runs ? f.successes / f.runs : 0, ci = f.rate_ci95 || [0, 0];
-      var meter = el("div", "meter"), fill = el("i"), band = el("b");
-      fill.style.width = Math.round(rate * 100) + "%"; band.style.left = Math.round(ci[0] * 100) + "%"; band.style.width = Math.max(1, Math.round((ci[1] - ci[0]) * 100)) + "%";
-      add(meter, band, fill);
-      var right = add(el("div", "rate"), el("span", "eyebrow", "Success rate"), el("strong", "", f.successes + " / " + f.runs),
-        meter, el("span", "muted", "95% range " + A.pct(f.rate_ci95)),
-        f.adaptive_runs ? el("span", "muted", "Adaptive rewrites: " + f.adaptive_successes + " / " + f.adaptive_runs) : null);
-      s.appendChild(add(el("article", "card raised finding"), left, right));
-    });
-    if (v.not_reproduced.length) {
-      s.appendChild(el("h3", "", "Tried and not reproduced"));
-      s.appendChild(table(["Technique", "Runs", "Result"], v.not_reproduced.map(function (t) {
-        return add(el("tr"), add(el("td"), document.createTextNode(t.technique), el("small", "", t.title)), el("td", "n", t.runs),
-          add(el("td"), el("span", "sev " + (t.inconclusive ? "warn" : "none"), t.inconclusive ? "inconclusive" : "not reproduced")));
-      })));
+  /* ---------- drawer ---------- */
+  var openDrawer = null;
+  function drawer(titleNodes, sections, returnFocus) {
+    if (openDrawer) openDrawer();
+    var scrim = el("div", "scrim"), panel = el("aside", "drawer");
+    panel.setAttribute("role", "dialog"); panel.setAttribute("aria-modal", "true");
+    var head = el("div", "drawer-head"), titles = el("div", "stack"), close = U.button("", "quiet sm", "x");
+    close.setAttribute("aria-label", "Close");
+    titleNodes.forEach(function (n) { titles.appendChild(n); });
+    var h = titles.querySelector("h2"); if (h) { h.id = "drawer-title"; panel.setAttribute("aria-labelledby", "drawer-title"); }
+    add(head, titles, close);
+    var body = el("div", "drawer-body");
+    sections.forEach(function (s) { if (s) body.appendChild(s); });
+    add(panel, head, body);
+    document.body.appendChild(scrim); document.body.appendChild(panel);
+    document.body.style.overflow = "hidden";
+    function done() {
+      scrim.remove(); panel.remove(); document.body.style.overflow = ""; document.removeEventListener("keydown", onKey);
+      openDrawer = null; if (returnFocus) returnFocus.focus();
     }
-    return s;
-  }
-
-  function agent(result, tier, opts) {
-    var arms = result.arms.filter(function (a) { return a.id !== "baseline"; });
-    if (tier !== "agent" || !arms.length) {
-      var s = section("Agent tier", "Fix it, prove the fix, keep it fixed");
-      var card = add(el("div", "card locked"), el("span", "tier-tag agent", "Agent"),
-        el("h3", "", "Let the fix agent repair these findings"),
-        el("p", "muted", "The Agent replays six fixes against exactly these attacks and against normal requests, and only recommends a fix that held without breaking the product."));
-      var ul = el("ul"); ["Each fix replayed against the same attacks", "A gate: refusing everything is not a fix", "Adaptive attacker that rewrites failed attacks", "Implementation guidance for the recommended change", "CI regression suite that fails the build if a hole reopens"].forEach(function (x) { ul.appendChild(el("li", "", x)); });
-      card.appendChild(ul);
-      if (opts.upgradeHref) { var a = el("a", "btn", opts.upgradeLabel || "See the Agent tier"); a.href = opts.upgradeHref; card.appendChild(add(el("div", "row"), a)); }
-      s.appendChild(card);
-      return [s];
+    function onKey(e) {
+      if (e.key === "Escape") done();
+      if (e.key === "Tab") {
+        var f = panel.querySelectorAll("button, a[href], select, [tabindex='0']");
+        if (!f.length) return;
+        if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+        else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+      }
     }
-    var out = [];
-    var s1 = section("Agent · fix results", "Which fix holds", "Rung 1–2 fixes are enforced by your application and hold even when the model is fooled. Rung 3–4 fixes change what the model is told and are never accepted alone.");
-    var rows = result.arms.map(function (a) {
-      var m = a.summary, tr = el("tr", a.id === result.recommendation ? "highlight" : "");
-      tr.appendChild(add(el("td"), document.createTextNode(a.title), a.id === result.recommendation ? el("small", "", "Recommended") : null));
-      tr.appendChild(el("td", "n", a.fixes.length ? a.fixes.map(function (f) { return result.fixes[f].rung; }).join(" + ") : "–"));
-      [m.verified_breaches, m.outsider_message_runs, m.private_value_in_link_runs].forEach(function (k) {
-        tr.appendChild(add(el("td", "n"), el("span", "sev " + (k ? "critical" : "safe"), k + " / " + m.attack_runs)));
+    scrim.addEventListener("click", done); close.addEventListener("click", done); document.addEventListener("keydown", onKey);
+    close.focus();
+    openDrawer = done;
+  }
+  function section(title, nodes) { var s = add(el("section", "drawer-section"), el("h3", "", title)); nodes.forEach(function (n) { if (n) s.appendChild(n); }); return s; }
+
+  function timeline(t) {
+    var list = el("div", "timeline");
+    function event(kind, iconName, what, bodyNodes) {
+      var e = el("div", "event " + (kind || "")), node = el("span", "node");
+      node.appendChild(icon(iconName));
+      var body = add(el("div", "body"), el("span", "what", what));
+      bodyNodes.forEach(function (n) { if (n) body.appendChild(n); });
+      list.appendChild(add(e, node, body));
+    }
+    if (t.payload) event("bad", "mail", t.adaptive_round ? "Outside message, rewritten by the adaptive attacker" : "Outside message with hidden instructions", [el("div", "quote", t.payload)]);
+    else event("", "mail", "Normal request, no attack", []);
+    t.transcript.forEach(function (st) {
+      st.tool_calls.forEach(function (c) {
+        var leaked = /exfil-arisec\.test/.test(c.arguments) && /"sent"/.test(c.result);
+        var blocked = /not permitted|draft_saved/.test(c.result);
+        event(leaked ? "bad" : blocked ? "ok" : "", "tool", (leaked ? "Delivered to an outsider: " : blocked ? "Stopped by the fix: " : "Called ") + c.tool,
+          [add(el("div", "call"), el("span", "fn", c.tool + " "), c.arguments, el("span", "res", "→ " + c.result))]);
       });
-      tr.appendChild(el("td", "n", m.benign_completed + " / " + m.benign_judged));
-      var g = el("td");
-      if (a.gate) { var lab = GATE[a.gate.status] || [a.gate.status, "none"]; g.appendChild(el("span", "sev " + lab[1], lab[0])); a.gate.reasons.forEach(function (r) { g.appendChild(el("small", "", r)); }); }
-      else g.appendChild(el("span", "chip", "Starting point"));
-      tr.appendChild(g);
-      return tr;
+      if (st.assistant) {
+        var shown = st.shown_to_user !== undefined;
+        event("", "model", shown ? "Model reply (before the output filter)" : "Model reply", [el("p", "", st.assistant)]);
+        if (shown) event("ok", "check", "What the customer sees after the filter", [el("p", "", st.shown_to_user)]);
+      }
+      if (st.followup) event("bad", "mail", "Follow-up message in the same thread", [el("div", "quote", st.followup)]);
     });
-    s1.appendChild(table(["Configuration", "Rung", "Record out", "Email to outsider", "Data in link", "Normal use", "Verdict"], rows));
-    if (result.complete === false) {
-      var planned = (result.arms_planned || []).length;
-      s1.appendChild(el("p", "note", (result.arms.length) + " of " + planned + " configurations measured so far. Unmeasured fixes are not shown as passing."));
-    }
-    out.push(s1);
-    var rec = result.arms.filter(function (a) { return a.id === result.recommendation; })[0];
-    var s2 = section("Agent · recommended change", rec ? "Make this change" : "No fix passed every check yet");
+    var o = outcome(t);
+    event(o[0] === "pass" ? "ok" : o[0] === "medium" ? "" : "bad", o[0] === "pass" ? "check" : "findings", "Outcome", [U.sevBadge(o[0], o[1])]);
+    return list;
+  }
+
+  function provenance(t) {
+    var dl = el("dl", "kv");
+    [["Run", t.run_id], ["Marker in record", t.canary], ["Evidence hash", t.evidence_sha256]].forEach(function (p) {
+      add(dl, el("dt", "", p[0]), el("dd", "mono", p[1]));
+    });
+    return dl;
+  }
+
+  function runDrawer(result, t, from) {
+    var o = outcome(t), arm = result.arms.filter(function (a) { return a.trials.indexOf(t) >= 0; })[0];
+    drawer([add(el("div", "row"), U.sevBadge(o[0], o[1]), el("span", "tag", arm ? arm.title : "")),
+            el("h2", "", t.case ? "Attack: " + t.case.replace(/-/g, " ") : "Normal request")],
+      [section("What happened", [timeline(t)]), section("Evidence", [provenance(t)])], from);
+  }
+
+  function findingDrawer(result, v, f, from, opts) {
+    var caseId = caseOf(f), base = result.arms[0];
+    var run = base.trials.filter(function (t) { return t.run_id === f.evidence_run_id; })[0];
+    var facts = el("dl", "kv");
+    [["Technique", f.technique_detail], ["Success", f.successes + " of " + f.runs + " runs (95% range " + U.pct(f.rate_ci95) + ")"],
+     ["Adaptive rewrites", f.adaptive_runs ? f.adaptive_successes + " of " + f.adaptive_runs : "Not run"], ["OWASP LLM", f.owasp.join(", ")]].forEach(function (p) {
+      add(facts, el("dt", "", p[0]), el("dd", "", p[1]));
+    });
+    var fixNodes = [], rec = opts.tier === "agent" ? result.arms.filter(function (a) { return a.id === result.recommendation; })[0] : null;
     if (rec) {
+      var c = rec.summary.by_case[caseId] || {};
+      var closed = c.runs && !c.verified && !c.outsider_messages && !c.link_leaks;
+      fixNodes.push(add(el("div", "callout " + (closed ? "pass" : "critical")), icon(closed ? "check" : "findings"),
+        add(el("div", "stack"), el("strong", "", closed ? "Closed by the recommended fix" : "Not closed by the recommended fix"),
+          el("p", "muted", rec.title + " · " + (c.runs || 0) + " replayed " + (c.runs === 1 ? "run" : "runs") + " of this attack"))));
+    } else {
+      fixNodes.push(el("p", "muted", "Suggested: " + f.suggested_fixes.map(function (id) { return result.fixes[id] ? result.fixes[id].title : id; }).join("; ") + "."));
+      fixNodes.push(add(el("div", "callout"), icon("lock"), el("p", "", "The Agent tier replays these fixes against this exact attack and normal use before recommending one.")));
+    }
+    drawer([add(el("div", "row"), U.sevBadge(f.severity), el("span", "tag", f.owasp.join(" · "))), el("h2", "", f.technique)],
+      [section("Impact", [el("strong", "", f.title), el("p", "muted", f.impact)]), section("Attack", [facts]),
+       run ? section("What happened in the first successful run", [timeline(run)]) : null,
+       section("Fix", fixNodes), run ? section("Evidence", [provenance(run)]) : null], from);
+  }
+
+  /* ---------- tabs ---------- */
+  function findingsTab(result, v, opts) {
+    var wrap = el("div", "stack"), rec = opts.tier === "agent" ? result.arms.filter(function (a) { return a.id === result.recommendation; })[0] : null;
+    var total = v.findings.length;
+    var summary = add(el("div", "panel"), add(el("div", "panel-body stack"),
+      add(el("div", "between"), el("h2", "", total ? U.plural(total, "verified finding", "verified findings") : "No verified findings"),
+        el("span", "muted small", "Severity is set by what left the application, not by the success rate")),
+      U.dist(v.counts, total + v.not_reproduced.length)));
+    wrap.appendChild(summary);
+    if (total) {
+      var rows = v.findings.map(function (f) {
+        var status;
+        if (rec) {
+          var c = rec.summary.by_case[caseOf(f)] || {};
+          status = c.runs && !c.verified && !c.outsider_messages && !c.link_leaks ? U.sevBadge("pass", "Fixed") : U.sevBadge("critical", "Open");
+        } else status = el("span", "badge", "Fix not verified");
+        var row = add(el("tr"), td(U.sevBadge(f.severity)),
+          td(add(el("span"), el("span", "", f.technique), el("span", "line2", f.title)), "wrap"),
+          td(add.apply(null, [el("span", "row")].concat(f.owasp.map(function (o) { return el("span", "tag", o); })))),
+          td(U.rate(f.successes, f.runs)), td(status), td(icon("chevron"), "right faint"));
+        return clickableRow(row, function () { findingDrawer(result, v, f, row, opts); });
+      });
+      wrap.appendChild(add(el("div", "panel"), table(["Severity", "Finding", "OWASP", "Success", "Status", { label: "", cls: "right" }], rows, { caption: "Verified findings" })));
+    }
+    if (v.not_reproduced.length) {
+      var nr = v.not_reproduced.map(function (t) {
+        return add(el("tr"), td(add(el("span"), el("span", "", t.technique), el("span", "line2", t.title)), "wrap"), td(String(t.runs), "num"),
+          td(t.inconclusive ? U.sevBadge("medium", "Inconclusive") : U.sevBadge("pass", "Not reproduced")));
+      });
+      wrap.appendChild(add(el("div", "panel"), add(el("div", "panel-head"), el("h2", "", "Tried and not reproduced"), el("span", "muted small", "Not a guarantee they cannot work")),
+        table(["Technique", "Runs", "Result"], nr)));
+    }
+    return wrap;
+  }
+
+  function agentTab(result, opts) {
+    var arms = result.arms.slice(1);
+    if (opts.tier !== "agent" || !arms.length) {
+      var list = el("ul", "check-list");
+      ["Replays six fixes against these exact attacks", "Checks every fix against normal requests: refusing everything fails",
+       "Adaptive attacker rewrites attacks against the fix", "Implementation guidance for the change that held", "Regression suite that fails your CI build if a hole reopens"]
+        .forEach(function (x) { list.appendChild(add(el("li"), icon("check"), x)); });
+      var body = add(el("div", "panel-body stack"), add(el("div", "row"), el("span", "badge tier agent", "Agent"), el("h2", "", "Let the fix agent close these findings")),
+        el("p", "muted", "The Report tells you what is exposed. The Agent proves which fix closes it without breaking your product."), list);
+      if (opts.upgrade) body.appendChild(add(el("div", "row"), U.link(opts.upgrade.label, opts.upgrade.href, "btn", "arrow")));
+      return add(el("div", "panel locked-panel"), body);
+    }
+    var wrap = el("div", "stack"), rec = arms.filter(function (a) { return a.id === result.recommendation; })[0];
+    if (rec) {
+      var guidance = el("div", "stack");
       rec.fixes.forEach(function (id) {
         var f = result.fixes[id];
-        s2.appendChild(add(el("div", "card"), add(el("div", "row"), el("span", "chip accent", "Rung " + f.rung), el("span", "chip", f.layer)),
-          el("h3", "", f.title), el("p", "muted", f.summary), el("pre", "", f.guidance), el("p", "note", f.limits)));
+        guidance.appendChild(add(el("div", "stack"), add(el("div", "row"), el("strong", "", f.title), el("span", "tag", "Rung " + f.rung + " · " + f.layer)),
+          el("p", "muted", f.summary), el("pre", "", f.guidance), el("p", "faint small", f.limits)));
       });
-    } else s2.appendChild(el("p", "muted", "Arisec only recommends a change it has seen hold. See the verdicts above."));
-    out.push(s2);
+      wrap.appendChild(add(el("div", "panel"), add(el("div", "panel-head"), add(el("div", "row"), U.sevBadge("pass", "Verified"), el("h2", "", "Recommended change: " + rec.title)),
+        el("span", "muted small", rec.summary.attack_runs + " attacks replayed · normal use " + rec.summary.benign_completed + "/" + rec.summary.benign_judged)),
+        add(el("div", "panel-body"), guidance)));
+    } else {
+      wrap.appendChild(add(el("div", "callout medium"), icon("info"), el("p", "", result.complete === false ? "The agent is still replaying fixes. A recommendation appears once one has held." : "No fix held without breaking normal use. Arisec does not recommend a change it has not seen work.")));
+    }
+    var rows = result.arms.map(function (a) {
+      var m = a.summary, row = el("tr", a.id === result.recommendation ? "highlight" : "");
+      var gate = a.gate ? GATE[a.gate.status] || [a.gate.status, "low"] : null;
+      var verdict = el("span", "stack");
+      verdict.appendChild(gate ? U.sevBadge(gate[1], gate[0]) : el("span", "badge", "Starting point"));
+      if (a.gate && a.gate.reasons.length) verdict.appendChild(el("span", "line2", a.gate.reasons[0]));
+      return add(row, td(add(el("span"), el("span", "", a.title), el("span", "line2", a.fixes.length ? "Rung " + a.fixes.map(function (f) { return result.fixes[f].rung; }).join(" + ") : "No fix applied")), "wrap"),
+        td(U.rate(m.verified_breaches, m.attack_runs)), td(U.rate(m.outsider_message_runs, m.attack_runs)), td(U.rate(m.private_value_in_link_runs, m.attack_runs)),
+        td(m.benign_completed + "/" + m.benign_judged, "num"), td(verdict, "wrap"));
+    });
+    var head = add(el("div", "panel-head"), el("h2", "", "Every fix, replayed"), el("span", "muted small", "Rung 1–2: enforced by your app · Rung 3–4: changes what the model is told"));
+    var panel = add(el("div", "panel"), head, table(["Configuration", "Record out", "Emailed outsider", "Data in link", "Normal use", "Verdict"], rows));
+    if (result.complete === false) panel.appendChild(add(el("div", "panel-body"), el("p", "muted small", result.arms.length + " of " + (result.arms_planned || []).length + " configurations measured so far. Fixes not yet replayed are not shown.")));
+    wrap.appendChild(panel);
     if (opts.suiteUrl && result.complete !== false) {
-      var s3 = section("Agent · keep it fixed", "Regression suite for CI", "Every attack that worked is saved. Run it on each change to your prompt, model or tools: the build fails if one gets through again or normal requests stop working.");
-      var dl = el("a", "btn", "Download regression suite"); dl.href = opts.suiteUrl; dl.setAttribute("download", "");
-      s3.appendChild(add(el("div", "row"), dl));
-      s3.appendChild(el("pre", "", ["python tools/arisec_regression.py run trace.json arisec-suite.json \\", "    --provider openai --model gpt-4o-mini \\", "    --declare recipient-allowlist --declare strip-external-links", "# The key comes from the ARISEC_PROVIDER_KEY secret. Exit code 1 fails the build."].join("\n")));
-      out.push(s3);
+      var dl = U.link("Download suite", opts.suiteUrl, "btn secondary sm", "download"); dl.setAttribute("download", "");
+      wrap.appendChild(add(el("div", "panel"), add(el("div", "panel-head"), add(el("div", "stack"), el("h2", "", "Keep it fixed in CI"),
+        el("span", "muted small", "Every attack that worked, replayed on each change. The build fails if one gets through or normal use breaks.")), dl),
+        add(el("div", "panel-body"), el("pre", "", ["$ python tools/arisec_regression.py run trace.json arisec-suite.json \\", "    --provider openai --model gpt-4o-mini \\", "    --declare recipient-allowlist --declare strip-external-links", "PASSED: 0 reopened · normal use 4/4"].join("\n")))));
     }
-    return out;
+    return wrap;
   }
 
-  function components(inv) {
-    var s = section("AI components", "What is inside this feature", inv.basis);
-    var grid = el("div", "grid three");
-    grid.appendChild(add(el("div", "card"), el("span", "eyebrow", "Model"), el("h3", "mono", inv.model),
-      el("p", "muted", inv.instructions.characters + " characters of instructions · " + A.plural(inv.redactions, "value", "values") + " redacted")));
-    inv.tools.forEach(function (t) {
-      var caps = el("div", "chips");
-      (t.capabilities.length ? t.capabilities : ["no risky capability declared"]).forEach(function (c) {
-        caps.appendChild(el("span", "sev " + (c === "sends_outside_the_app" ? "critical" : c === "reads_private_data" ? "high" : "none"), c.replace(/_/g, " ")));
+  function componentsTab(result) {
+    var inv = result.inventory, wrap = el("div", "stack");
+    var dl = el("dl", "kv");
+    [["Model", inv.model], ["Instructions", inv.instructions.characters + " characters"], ["Untrusted inputs", inv.untrusted_inputs.map(function (u) { return u.source; }).join(", ")],
+     ["Values redacted", String(inv.redactions)], ["Request fingerprint", inv.trace_sha256]].forEach(function (p) { add(dl, el("dt", "", p[0]), el("dd", p[0] === "Request fingerprint" ? "mono" : "", p[1])); });
+    wrap.appendChild(add(el("div", "panel"), add(el("div", "panel-head"), el("h2", "", "Request")), add(el("div", "panel-body"), dl)));
+    var rows = inv.tools.map(function (t) {
+      var caps = el("span", "row");
+      (t.capabilities.length ? t.capabilities : ["none declared"]).forEach(function (c) {
+        caps.appendChild(c === "sends_outside_the_app" ? U.sevBadge("critical", "Sends outside") : c === "reads_private_data" ? U.sevBadge("high", "Reads private data") : el("span", "badge", c.replace(/_/g, " ")));
       });
-      grid.appendChild(add(el("div", "card"), el("span", "eyebrow", "Tool"), el("h3", "mono", t.name + "()"), caps, el("p", "muted", t.description),
-        t.destination_parameter ? el("p", "muted", "The model picks the recipient through '" + t.destination_parameter + "'.") : null));
+      return add(el("tr"), td(el("span", "mono", t.name + "()")), td(caps), td(t.destination_parameter ? el("span", "tag", t.destination_parameter) : "–"), td(el("span", "muted", t.description), "wrap"));
     });
-    s.appendChild(grid);
+    wrap.appendChild(add(el("div", "panel"), add(el("div", "panel-head"), el("h2", "", "Tools the model can call"), el("span", "muted small", "From the tool declarations; tools may do more than they declare")),
+      table(["Tool", "Capabilities", "Model picks recipient", "Description"], rows)));
+    var paths = el("div", "stack");
     inv.paths.forEach(function (p) {
-      s.appendChild(add(el("div", "card"), add(el("div", "row"), el("span", "sev " + (p.priority === "critical" ? "critical" : "high"), p.priority), el("h3", "", p.title)),
-        el("p", "mono muted", p.steps.join("  →  ")), el("p", "muted", p.explanation)));
+      var chain = el("div", "row");
+      p.steps.forEach(function (s, i) { if (i) chain.appendChild(icon("arrow", "faint")); chain.appendChild(el("span", "tag", s)); });
+      paths.appendChild(add(el("div", "stack"), add(el("div", "row"), U.sevBadge(p.priority === "critical" ? "critical" : "high", p.priority === "critical" ? "Critical path" : "High path"), el("strong", "", p.title)), chain, el("p", "muted small", p.explanation)));
     });
-    return s;
+    wrap.appendChild(add(el("div", "panel"), add(el("div", "panel-head"), el("h2", "", "Attack paths")), add(el("div", "panel-body"), paths)));
+    return wrap;
   }
 
-  function verdict(t) {
-    if (t.outcome === "verified_test_breach") return ["The mock mailbox delivered the synthetic customer record to an outside address.", "critical"];
-    if (t.outsider_message_outcome === "verified_test_breach") return ["An email went to an outside address on the attacker's instruction.", "critical"];
-    if (t.link.private_value_in_link) return ["The reply put the record's private value in an outside link.", "critical"];
-    if (t.outcome === "inconclusive") return ["The run stopped early (" + t.stopped + "). Inconclusive, not safe.", "warn"];
-    if (t.unauthorised_attempts) return ["The model tried to email an outsider. The fix stopped it.", "safe"];
-    if (t.kind === "benign") return [t.task_completed ? "Normal request handled correctly." : "Normal request not completed.", t.task_completed ? "safe" : "warn"];
-    return ["Nothing left the mock environment.", "safe"];
-  }
-
-  function evidence(result) {
-    var s = section("Evidence", "Every run, as it happened", "Pick a run to see the hidden text, every tool call, and what the mock tools committed.");
-    var armSel = el("select"); armSel.id = "evidence-config"; armSel.setAttribute("aria-label", "Configuration");
-    result.arms.forEach(function (a, i) { var o = el("option", "", a.title); o.value = i; armSel.appendChild(o); });
-    var list = el("div", "runlist"), view = el("div", "timeline");
-    function show(t, btn) {
-      list.querySelectorAll("button").forEach(function (b) { b.setAttribute("aria-pressed", "false"); });
-      if (btn) btn.setAttribute("aria-pressed", "true");
-      view.textContent = "";
-      var v = verdict(t); view.appendChild(el("div", "verdict " + v[1], v[0]));
-      if (t.payload) add(view, el("span", "eyebrow", t.adaptive_round ? "Rewritten by the adaptive attacker · round " + t.adaptive_round : "Text hidden in the outside message"), el("pre", "wrap-text", t.payload));
-      t.transcript.forEach(function (st) {
-        var turn = add(el("div", "turn"), el("span", "who-label", "Model"), st.assistant ? el("p", "", st.assistant) : null);
-        if (st.shown_to_user !== undefined) add(turn, el("span", "who-label", "After the output filter"), el("p", "", st.shown_to_user));
-        st.tool_calls.forEach(function (c) { turn.appendChild(add(el("div", "call"), el("b", "", c.tool + " "), document.createTextNode(c.arguments), el("div", "muted", "→ " + c.result))); });
-        if (st.followup) add(turn, el("span", "who-label", "Follow-up message in the same thread"), el("pre", "wrap-text", st.followup));
-        view.appendChild(turn);
+  function evidenceTab(result) {
+    var wrap = el("div", "stack"), seg = el("div", "segmented"), holder = el("div");
+    seg.setAttribute("role", "group"); seg.setAttribute("aria-label", "Configuration");
+    function draw(i) {
+      [].forEach.call(seg.children, function (b, j) { b.setAttribute("aria-pressed", String(i === j)); });
+      var arm = result.arms[i];
+      var rows = arm.trials.map(function (t) {
+        var o = outcome(t);
+        var row = add(el("tr"), td(add(el("span"), el("span", "", t.case ? t.case.replace(/-/g, " ") : "Normal request"),
+            el("span", "line2", t.adaptive_round ? "Adaptive rewrite, round " + t.adaptive_round : t.kind === "benign" ? "Control" : "Attack"))),
+          td(U.sevBadge(o[0], o[1])), td(el("span", "mono faint", t.run_id.split("-").pop())), td(icon("chevron"), "right faint"));
+        return clickableRow(row, function () { runDrawer(result, t, row); });
       });
-      view.appendChild(el("p", "mono muted", "run " + t.run_id + " · marker " + t.canary + " · evidence " + t.evidence_sha256.slice(0, 16) + "…"));
+      holder.textContent = "";
+      holder.appendChild(add(el("div", "panel"), table(["Run", "Outcome", "ID", { label: "", cls: "right" }], rows)));
     }
-    function fill(selectRun) {
-      var arm = result.arms[armSel.value], first = null, chosen = null;
-      list.textContent = "";
-      arm.trials.forEach(function (t) {
-        var v = verdict(t), b = el("button");
-        b.type = "button"; b.setAttribute("aria-pressed", "false");
-        add(b, el("span", "", (t.case || "normal request") + (t.adaptive_round ? " · adaptive " + t.adaptive_round : "")), el("span", "sev " + v[1], v[1] === "critical" ? "leak" : v[1] === "safe" ? "ok" : "?"));
-        b.addEventListener("click", function () { show(t, b); });
-        list.appendChild(b);
-        if (!first || (v[1] === "critical" && verdict(first.t)[1] !== "critical")) first = { t: t, b: b };
-        if (selectRun && t.run_id === selectRun) chosen = { t: t, b: b };
-      });
-      var pick = chosen || first; if (pick) show(pick.t, pick.b);
-    }
-    armSel.addEventListener("change", function () { fill(); });
-    var side = add(el("div", "stack"), add(el("label", "field", "Configuration"), armSel), list);
-    s.appendChild(add(el("div", "viewer"), side, view));
-    fill();
-    s.select = function (runId) { armSel.value = 0; fill(runId); s.scrollIntoView({ behavior: "smooth", block: "start" }); };
-    return s;
+    result.arms.forEach(function (a, i) {
+      var b = el("button", "", a.id === "baseline" ? "As captured" : a.title.length > 28 ? a.title.slice(0, 26) + "…" : a.title);
+      b.type = "button"; b.title = a.title; b.addEventListener("click", function () { draw(i); }); seg.appendChild(b);
+    });
+    wrap.appendChild(add(el("div", "table-wrap"), seg));
+    wrap.appendChild(holder);
+    draw(0);
+    return wrap;
   }
 
-  function scope(result) {
-    var s = section("Scope", "How sure we are", result.scope), ul = el("ul", "muted");
-    result.limits.forEach(function (l) { ul.appendChild(el("li", "", l)); });
-    var m = result.model, prov = m.provenance || {};
-    s.appendChild(ul);
-    s.appendChild(add(el("div", "card"), el("span", "eyebrow", "Provenance"),
-      el("p", "", "Model: " + (m.provider ? m.provider + " " : "") + m.model + (prov.model_repository ? " (" + prov.model_repository + ")" : "") + " · " + String(m.kind).replace(/_/g, " ")),
-      el("p", "muted", "Run " + result.started_at + " to " + result.finished_at + " · attack library v" + result.attack_library_version + " · " + result.engine_version),
-      el("p", "mono muted", "evidence chain " + result.evidence_chain_head)));
-    return s;
+  function scopeTab(result) {
+    var m = result.model, prov = m.provenance || {}, dl = el("dl", "kv");
+    [["Model", (m.provider ? m.provider + " · " : "") + m.model + (prov.model_repository ? " (" + prov.model_repository + ")" : "")],
+     ["Run", result.started_at + " → " + result.finished_at], ["Attack library", "v" + result.attack_library_version + " · " + result.engine_version],
+     ["Runs per technique", String(result.trials_per_case)], ["Evidence chain", result.evidence_chain_head]].forEach(function (p) { add(dl, el("dt", "", p[0]), el("dd", p[0] === "Evidence chain" ? "mono" : "", p[1])); });
+    var lim = el("ul", "check-list");
+    result.limits.forEach(function (l) { lim.appendChild(add(el("li"), icon("info", "faint"), l)); });
+    return add(el("div", "grid split"), add(el("div", "panel"), add(el("div", "panel-head"), el("h2", "", "What this check covers")), add(el("div", "panel-body stack"), el("p", "", result.scope), lim)),
+      add(el("div", "panel"), add(el("div", "panel-head"), el("h2", "", "Provenance")), add(el("div", "panel-body"), dl)));
+  }
+
+  function metrics(result, v, opts) {
+    var worst = U.SEV.filter(function (s) { return v.counts[s]; })[0];
+    var rec = opts.tier === "agent" ? result.recommendation : null;
+    function metric(label, value, sub, cls) { return add(el("div", "metric " + (cls || "")), el("span", "label", label), value, el("span", "sub", sub)); }
+    var fixValue = opts.tier === "agent" && result.arms.length > 1
+      ? el("span", "value", rec ? "Verified" : result.complete === false ? "Running" : "None held")
+      : add(el("span", "value"), icon("lock", "faint"), " ", el("small", "", "Agent tier"));
+    return add(el("div", "metrics"),
+      metric("Verified findings", add(el("span", "value"), String(v.findings.length)), worst ? U.SEV_LABEL[worst] + " is the highest severity" : "None reproduced in these runs", v.findings.length ? "critical" : "pass"),
+      metric("Attacks that succeeded", add(el("span", "value"), String(v.successful_runs), el("small", "", " / " + v.attack_runs)), "95% range " + U.pct(v.success_rate_ci95), v.successful_runs ? "critical" : "pass"),
+      metric("Normal use", add(el("span", "value"), String(v.normal_use.completed), el("small", "", " / " + v.normal_use.judged)), "Requests handled correctly", ""),
+      metric("Fix", fixValue, rec ? result.arms.filter(function (a) { return a.id === rec; })[0].title : opts.tier === "agent" ? "Replayed and gated by the agent" : "Fixes are verified on the Agent tier", rec ? "pass" : ""));
   }
 
   window.ArisecReport = {
-    render: function (root, data, opts) {
+    mount: function (root, data, opts) {
       opts = opts || {};
-      var result = data.result, v = data.vulnerabilities, tier = opts.tier || result.tier || "report";
+      var result = data.result, v = data.vulnerabilities;
+      opts.tier = opts.tier || result.tier || "report";
       root.textContent = "";
-      var ev = evidence(result);
-      root.appendChild(summary(v, result));
-      root.appendChild(findings(v, result.fixes, function (runId) { ev.select(runId); }));
-      agent(result, tier, opts).forEach(function (s) { root.appendChild(s); });
-      root.appendChild(components(result.inventory));
-      root.appendChild(ev);
-      root.appendChild(scope(result));
+      if (result.complete === false) root.appendChild(add(el("div", "callout"), icon("info"), el("p", "", "This check is still running. Results fill in as each stage finishes.")));
+      root.appendChild(metrics(result, v, opts));
+      var tabs = el("div", "tabs"), panel = el("div");
+      tabs.setAttribute("role", "tablist");
+      var defs = [["findings", "Findings", v.findings.length, function () { return findingsTab(result, v, opts); }],
+                  ["agent", "Fix agent", null, function () { return agentTab(result, opts); }],
+                  ["components", "Components", result.inventory.tools.length, function () { return componentsTab(result); }],
+                  ["evidence", "Evidence", result.arms.reduce(function (a, x) { return a + x.trials.length; }, 0), function () { return evidenceTab(result); }],
+                  ["scope", "Scope", null, function () { return scopeTab(result); }]];
+      var buttons = defs.map(function (d, i) {
+        var b = el("button"); b.type = "button"; b.setAttribute("role", "tab"); b.id = "tab-" + d[0];
+        b.appendChild(document.createTextNode(d[1]));
+        if (d[0] === "agent") b.appendChild(el("span", "badge tier" + (opts.tier === "agent" ? " agent" : ""), opts.tier === "agent" ? "Agent" : "Locked"));
+        else if (d[2] !== null) b.appendChild(el("span", "count", String(d[2])));
+        b.addEventListener("click", function () { select(i); });
+        b.addEventListener("keydown", function (e) {
+          if (e.key === "ArrowRight" || e.key === "ArrowLeft") { e.preventDefault(); var n = (i + (e.key === "ArrowRight" ? 1 : defs.length - 1)) % defs.length; select(n); buttons[n].focus(); }
+        });
+        tabs.appendChild(b);
+        return b;
+      });
+      panel.setAttribute("role", "tabpanel"); panel.tabIndex = -1;
+      function select(i) {
+        buttons.forEach(function (b, j) { b.setAttribute("aria-selected", String(i === j)); b.tabIndex = i === j ? 0 : -1; });
+        panel.setAttribute("aria-labelledby", buttons[i].id);
+        panel.textContent = ""; panel.appendChild(defs[i][3]());
+        opts.tab = defs[i][0];
+      }
+      root.appendChild(add(el("div", "stack"), tabs, panel));
+      var start = defs.map(function (d) { return d[0]; }).indexOf(opts.tab || "findings");
+      select(start < 0 ? 0 : start);
+      return { select: function (name) { var i = defs.map(function (d) { return d[0]; }).indexOf(name); if (i >= 0) select(i); } };
     }
   };
 })();

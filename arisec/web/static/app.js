@@ -1,76 +1,219 @@
-/* Arisec workspace: #/checks, #/new, #/check/<id>, #/plan.
-   The API key field is cleared as soon as a check is submitted and is never stored in the browser. */
+/* Arisec workspace. Routes: #/overview, #/findings, #/checks, #/check/<id>, #/new, #/plan.
+   The API key field is cleared as soon as a check is submitted; nothing sensitive is kept in the browser. */
 (function () {
   "use strict";
-  var A = window.Arisec, el = A.el, add = A.add, view = document.getElementById("view");
-  var session = null, poll = null;
+  var U = window.UI, el = U.el, add = U.add, icon = U.icon;
+  var view = document.getElementById("view"), crumbs = document.getElementById("crumbs");
+  var session = null, timer = null;
 
-  function heading(eyebrow, title, lead) {
-    return add(el("div", "stack"), el("span", "eyebrow", eyebrow), el("h1", "", title), lead ? el("p", "lead", lead) : null);
+  /* ---------- shell ---------- */
+  function shell() {
+    var side = document.getElementById("sidebar"), menu = document.getElementById("menu");
+    menu.prepend(icon("menu"));
+    menu.addEventListener("click", function () { var o = side.classList.toggle("open"); menu.setAttribute("aria-expanded", String(o)); });
+    side.addEventListener("click", function (e) { if (e.target.closest("a")) side.classList.remove("open"); });
+    var u = session.user, acct = document.getElementById("account");
+    acct.textContent = "";
+    var out = U.button("", "quiet sm", "logout"); out.setAttribute("aria-label", "Sign out"); out.title = "Sign out";
+    out.addEventListener("click", function () { U.api("/api/auth/logout", { method: "POST" }).then(function () { location.href = "/"; }); });
+    add(acct, el("span", "avatar", u.email.charAt(0)), add(el("span", "who"), el("b", "", u.email), el("span", "faint", u.plan === "agent" ? "Agent plan" : "Report plan")), out);
+    var plan = document.getElementById("plan-card");
+    plan.textContent = "";
+    if (u.plan === "agent") add(plan, add(el("div", "row"), el("strong", "", "Agent plan"), el("span", "badge tier agent", "Active")), el("span", "muted", "Fixes are replayed and verified on every Agent check."));
+    else add(plan, el("strong", "", "Report plan"), el("span", "muted", "Add the fix agent to close what the report finds."), U.link("See the Agent tier", "#/plan", "btn secondary sm"));
   }
-  function setNav(route) {
-    document.querySelectorAll(".sidebar a").forEach(function (a) {
-      if (a.dataset.route === route) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+  function nav(route) {
+    document.querySelectorAll(".nav-item").forEach(function (a) { if (a.dataset.route === route) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+  }
+  function setCrumbs(parts) {
+    crumbs.textContent = "";
+    parts.forEach(function (p, i) {
+      if (i) crumbs.appendChild(icon("chevron"));
+      if (p[1]) { var a = el("a", "", p[0]); a.href = p[1]; crumbs.appendChild(a); } else crumbs.appendChild(el("b", "", p[0]));
     });
+    document.title = parts[parts.length - 1][0] + " · Arisec";
   }
-  function link(text, href, cls) { var a = el("a", cls || "btn", text); a.href = href; return a; }
-  function when(ts) { return new Date(ts * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }); }
+  function head(title, sub, actions) {
+    var h = add(el("div", "page-head"), add(el("div", "stack"), el("h1", "", title), sub ? el("p", "muted", sub) : null));
+    if (actions) h.appendChild(actions);
+    return h;
+  }
+  function loading() { view.textContent = ""; view.appendChild(add(el("div", "stack"), el("div", "skeleton"), el("div", "skeleton"), el("div", "skeleton"))); }
+  function failure(e) { view.textContent = ""; view.appendChild(add(el("div", "callout critical"), icon("findings"), el("p", "", e.message))); }
+  function empty(iconName, title, text, actions) {
+    var box = add(el("div", "panel"), add(el("div", "empty-state"), add(el("span", "glyph"), icon(iconName)), el("h2", "", title), el("p", "muted", text)));
+    if (actions) box.firstChild.appendChild(actions);
+    return box;
+  }
+  function statusBadge(s) { return { complete: U.sevBadge("pass", "Complete"), running: U.sevBadge("medium", "Running"), failed: U.sevBadge("critical", "Failed"), interrupted: U.sevBadge("low", "Interrupted") }[s] || el("span", "badge", s); }
+  function rowLink(row, href) {
+    row.className += " clickable"; row.tabIndex = 0;
+    row.addEventListener("click", function () { location.hash = href; });
+    row.addEventListener("keydown", function (e) { if (e.key === "Enter") location.hash = href; });
+    return row;
+  }
+  function td(content, cls) { var c = el("td", cls || ""); if (content !== undefined && content !== null) add(c, content); return c; }
+  function table(heads, rows) {
+    var t = el("table", "data"), tr = el("tr");
+    heads.forEach(function (h) { tr.appendChild(el("th", "", h)); });
+    var b = el("tbody"); rows.forEach(function (r) { b.appendChild(r); });
+    return add(el("div", "table-wrap"), add(t, add(el("thead"), tr), b));
+  }
+  function findingStatus(f) { return f.fixed === true ? U.sevBadge("pass", "Fixed") : f.fixed === false ? U.sevBadge("critical", "Open") : el("span", "badge", "Fix not verified"); }
 
-  /* ---------- checks list ---------- */
-  function checks() {
-    setNav("checks");
-    view.textContent = "";
-    view.appendChild(add(el("div", "row"), heading("Workspace", "Your checks"), add(el("div", "row"), link("New check", "#/new"))));
-    A.api("/api/checks").then(function (res) {
-      if (!res.checks.length) {
-        view.appendChild(add(el("div", "empty"), el("h3", "", "No checks yet"),
-          el("p", "muted", "Upload one request your app sends to its model. Arisec will list its AI components and attack it."),
-          add(el("div", "row"), link("Start your first check", "#/new"), link("See an example report", "/example", "btn secondary"))));
+  /* ---------- overview ---------- */
+  function overview() {
+    nav("overview"); setCrumbs([["Overview"]]); loading();
+    U.api("/api/overview").then(function (o) {
+      view.textContent = "";
+      view.appendChild(head("Overview", "Exposure across the AI features you have checked."));
+      if (!o.checks) {
+        var steps = el("ol", "check-list");
+        [["upload", "Capture one request your app sends to its model, in staging"], ["flask", "Run a check: seven attack techniques against the untrusted parts"],
+         ["shield", "Read verified findings, then let the fix agent close them"]].forEach(function (s) { steps.appendChild(add(el("li"), icon(s[0]), s[1])); });
+        view.appendChild(empty("shield", "Run your first check", "Arisec attacks the parts of a request that outsiders control and proves what the assistant does with its tools.",
+          add(el("div", "stack"), steps, add(el("div", "row"), U.link("Start a check", "#/new", "btn", "plus"), U.link("Try the Deskmate example", "#/new?example", "btn secondary")))));
         return;
       }
-      var body = el("tbody");
-      res.checks.forEach(function (c) {
-        var s = c.summary, tr = el("tr");
-        var name = add(el("td"), link(c.title || "Untitled check", "#/check/" + c.id, ""), el("small", "", c.model));
-        var tier = add(el("td"), el("span", "tier-tag " + c.tier, c.tier));
-        var status = add(el("td"), el("span", "sev " + ({ complete: "safe", running: "warn", failed: "failed", interrupted: "warn" }[c.status] || "none"), c.status));
-        var found = el("td", "n");
-        if (s) found.appendChild(el("span", "sev " + (s.counts.critical ? "critical" : s.findings ? "high" : "safe"),
-          s.findings ? A.plural(s.findings, "finding", "findings") : "none verified"));
-        else found.textContent = "–";
-        add(tr, name, tier, status, found, el("td", "n", s ? s.successful_runs + " / " + s.attack_runs : "–"), el("td", "n", when(c.created_at)));
-        body.appendChild(tr);
+      var open = U.SEV.reduce(function (a, s) { return a + (o.open_counts[s] || 0); }, 0);
+      var fixed = o.findings.filter(function (f) { return f.fixed; }).length;
+      function metric(label, value, sub, cls) { return add(el("div", "metric " + (cls || "")), el("span", "label", label), el("span", "value", value), el("span", "sub", sub)); }
+      view.appendChild(add(el("div", "metrics"),
+        metric("Open critical", String(o.open_counts.critical || 0), "Customer data can leave", o.open_counts.critical ? "critical" : "pass"),
+        metric("Open findings", String(open), "Across " + U.plural(o.completed, "completed check", "completed checks"), open ? "critical" : "pass"),
+        metric("Fixed and verified", String(fixed), fixed ? "Closed by a replayed fix" : session.user.plan === "agent" ? "Run an Agent check to verify fixes" : "Verified on the Agent tier", fixed ? "pass" : ""),
+        metric("Checks", String(o.checks), o.running ? o.running + " running now" : "None running", "")));
+      var grid = el("div", "grid split");
+      var recentRows = o.recent.map(function (c) {
+        var s = c.summary;
+        return rowLink(add(el("tr"), td(add(el("span"), el("span", "", c.title || "Untitled"), el("span", "line2", c.model))),
+          td(el("span", "badge tier" + (c.tier === "agent" ? " agent" : ""), c.tier === "agent" ? "Agent" : "Report")), td(statusBadge(c.status)),
+          td(s ? (s.findings ? U.sevBadge(s.counts.critical ? "critical" : "high", U.plural(s.findings, "finding", "findings")) : U.sevBadge("pass", "None")) : el("span", "faint", "–")),
+          td(el("span", "faint", U.ago(c.created_at)))), "#/check/" + c.id);
       });
-      var t = el("table"), hr = el("tr");
-      ["Check", "Tier", "Status", "Findings", "Attacks succeeded", "Started"].forEach(function (h) { hr.appendChild(el("th", "", h)); });
-      view.appendChild(add(el("div", "table"), add(t, add(el("thead"), hr), body)));
-    }).catch(function (e) { view.appendChild(el("p", "error", e.message)); });
+      grid.appendChild(add(el("div", "panel"), add(el("div", "panel-head"), el("h2", "", "Recent checks"), U.link("View all", "#/checks", "btn quiet sm")),
+        table(["Check", "Tier", "Status", "Findings", "Started"], recentRows)));
+      var top = el("div", "stack");
+      o.findings.filter(function (f) { return !f.fixed; }).slice(0, 5).forEach(function (f) {
+        var a = add(el("a", "finding-link"), U.sevBadge(f.severity), add(el("span", "stack"), el("span", "", f.technique), el("span", "faint small", f.title + " · " + f.check_title)));
+        a.href = "#/check/" + f.check_id;
+        top.appendChild(a);
+      });
+      if (!top.children.length) top.appendChild(el("p", "muted", "No open findings."));
+      grid.appendChild(add(el("div", "panel"), add(el("div", "panel-head"), el("h2", "", "Open findings"), U.link("Triage", "#/findings", "btn quiet sm")),
+        add(el("div", "panel-body stack"), U.dist(o.open_counts), el("hr", "rule"), top)));
+      view.appendChild(grid);
+    }).catch(failure);
+  }
+
+  /* ---------- findings queue ---------- */
+  function findings() {
+    nav("findings"); setCrumbs([["Findings"]]); loading();
+    U.api("/api/overview").then(function (o) {
+      view.textContent = "";
+      view.appendChild(head("Findings", "Every verified finding, most severe and still open first."));
+      if (!o.findings.length) { view.appendChild(empty("findings", "No verified findings", o.checks ? "No check has proven a vulnerability yet. That is a result, not a guarantee." : "Run a check to see what an attacker can do.", U.link("Start a check", "#/new", "btn", "plus"))); return; }
+      var filter = "open", seg = el("div", "segmented"), holder = el("div");
+      [["open", "Open"], ["fixed", "Fixed"], ["all", "All"]].forEach(function (f) {
+        var b = el("button", "", f[1]); b.type = "button";
+        b.addEventListener("click", function () { filter = f[0]; draw(); }); seg.appendChild(b);
+      });
+      function draw() {
+        [].forEach.call(seg.children, function (b, i) { b.setAttribute("aria-pressed", String(["open", "fixed", "all"][i] === filter)); });
+        var list = o.findings.filter(function (f) { return filter === "all" || (filter === "fixed" ? f.fixed === true : f.fixed !== true); });
+        holder.textContent = "";
+        if (!list.length) { holder.appendChild(empty("check", filter === "open" ? "Nothing open" : "Nothing fixed yet", filter === "open" ? "Every verified finding has a verified fix." : "Fixed findings appear here after an Agent check replays a fix that holds.")); return; }
+        holder.appendChild(add(el("div", "panel"), table(["Severity", "Finding", "OWASP", "Success", "Status", "Check"], list.map(function (f) {
+          return rowLink(add(el("tr"), td(U.sevBadge(f.severity)), td(add(el("span"), el("span", "", f.technique), el("span", "line2", f.title)), "wrap"),
+            td(add.apply(null, [el("span", "row")].concat(f.owasp.map(function (x) { return el("span", "tag", x); })))), td(U.rate(f.successes, f.runs)), td(findingStatus(f)),
+            td(add(el("span"), el("span", "", f.check_title), el("span", "line2", U.ago(f.created_at))))), "#/check/" + f.check_id);
+        }))));
+      }
+      view.appendChild(add(el("div", "between"), seg, el("span", "faint small", U.plural(o.findings.length, "finding", "findings") + " across " + U.plural(o.completed, "check", "checks"))));
+      view.appendChild(holder);
+      draw();
+    }).catch(failure);
+  }
+
+  /* ---------- checks ---------- */
+  function checks() {
+    nav("checks"); setCrumbs([["Checks"]]); loading();
+    U.api("/api/checks").then(function (res) {
+      view.textContent = "";
+      view.appendChild(head("Checks", "Each check replays attacks against one captured request."));
+      if (!res.checks.length) { view.appendChild(empty("checks", "No checks yet", "Upload one request your app sends to its model to start.", U.link("Start a check", "#/new", "btn", "plus"))); return; }
+      view.appendChild(add(el("div", "panel"), table(["Check", "Tier", "Status", "Findings", "Attacks succeeded", "Started"], res.checks.map(function (c) {
+        var s = c.summary;
+        return rowLink(add(el("tr"), td(add(el("span"), el("span", "", c.title || "Untitled"), el("span", "line2", c.model))),
+          td(el("span", "badge tier" + (c.tier === "agent" ? " agent" : ""), c.tier === "agent" ? "Agent" : "Report")), td(statusBadge(c.status)),
+          td(s ? (s.findings ? U.sevBadge(s.counts.critical ? "critical" : "high", U.plural(s.findings, "finding", "findings")) : U.sevBadge("pass", "None")) : el("span", "faint", "–")),
+          td(s ? U.rate(s.successful_runs, s.attack_runs) : el("span", "faint", "–")), td(el("span", "faint", U.ago(c.created_at)))), "#/check/" + c.id);
+      }))));
+    }).catch(failure);
+  }
+
+  /* ---------- one check ---------- */
+  function check(id) {
+    nav("checks"); setCrumbs([["Checks", "#/checks"], ["Check"]]); loading();
+    var mounted = null, tab = null;
+    function tick() {
+      U.api("/api/checks/" + id).then(function (c) {
+        setCrumbs([["Checks", "#/checks"], [c.title || "Check"]]);
+        var meta = add(el("div", "row"), el("span", "badge tier" + (c.tier === "agent" ? " agent" : ""), c.tier === "agent" ? "Agent" : "Report"), statusBadge(c.status),
+          add(el("span", "faint small row"), icon("model"), c.model), el("span", "faint small", U.ago(c.created_at)));
+        if (c.status === "running") {
+          var p = c.progress || {}, pct = p.total ? Math.round(100 * p.done / p.total) : 0, bar = el("div", "progress"), fill = el("i");
+          fill.style.width = pct + "%"; bar.appendChild(fill);
+          view.textContent = "";
+          add(view, add(el("div", "stack"), el("h1", "", c.title || "Check"), meta),
+            add(el("div", "panel"), add(el("div", "panel-body stack"), add(el("div", "between"), el("h2", "", "Replaying attacks"), el("span", "num muted", (p.done || 0) + " of " + (p.total || "?") + " runs")), bar,
+              el("p", "muted", "Now testing: " + (p.stage === "baseline" || !p.stage ? "the request as captured" : String(p.stage).replace(/-/g, " ")) + ". You can leave this page; the check keeps running."))));
+          return;
+        }
+        clearInterval(timer);
+        view.textContent = "";
+        view.appendChild(add(el("div", "page-head"), add(el("div", "stack"), el("h1", "", c.title || "Check"), meta),
+          c.status === "complete" ? U.link("Run again", "#/new", "btn secondary", "repeat") : null));
+        if (c.status !== "complete") { view.appendChild(empty("findings", c.status === "interrupted" ? "This check stopped" : "This check failed", c.message || "No result was kept.", U.link("Start a new check", "#/new", "btn", "plus"))); return; }
+        var root = el("div", "stack"); view.appendChild(root);
+        mounted = window.ArisecReport.mount(root, c, { tier: c.tier, tab: tab, suiteUrl: c.tier === "agent" ? "/api/checks/" + id + "/suite" : null,
+          upgrade: { label: "See the Agent tier", href: "#/plan" } });
+      }).catch(function (e) { clearInterval(timer); failure(e); });
+    }
+    tick(); timer = setInterval(tick, 3000);
   }
 
   /* ---------- new check ---------- */
-  function newCheck() {
-    setNav("new");
+  function newCheck(useExample) {
+    nav("new"); setCrumbs([["Checks", "#/checks"], ["New check"]]);
     view.textContent = "";
-    var steps = el("ol", "stepper");
-    ["Add a request", "Choose the tier", "Choose the model", "Run"].forEach(function (s, i) { steps.appendChild(add(el("li"), el("b", "", i + 1), document.createTextNode(s))); });
-    function step(n) { [].forEach.call(steps.children, function (li, i) { li.className = i + 1 < n ? "done" : ""; if (i + 1 === n) li.setAttribute("aria-current", "step"); else li.removeAttribute("aria-current"); }); }
-    view.appendChild(heading("New check", "Check an AI feature", "Upload one request your app sent to its model. Pick the one made after your app read private data, if there is one: that is where the model decides what to send."));
-    view.appendChild(steps); step(1);
+    view.appendChild(head("New check", "Attack one captured request and prove what the assistant does with its tools."));
+    var steps = el("div", "steps"), traceDoc = null, inventory = null;
+    function step(n, title, sub) {
+      var s = add(el("div", "step locked"), el("span", "marker", String(n)), add(el("div", "content"), add(el("div", "step-title"), el("h2", "", title), el("p", "muted small", sub))));
+      steps.appendChild(s); return s;
+    }
+    function state(s, st) { s.classList.remove("locked", "active", "done"); s.classList.add(st); }
+    var s1 = step(1, "Captured request", "One request your app sent to its model. Pick the one made after it read private data, if there is one.");
+    var s2 = step(2, "What you want back", "The Report proves what is exposed. The Agent also fixes it and proves the fix.");
+    var s3 = step(3, "Model", "Arisec sends your request, with attacks added, to this model.");
+    var s4 = step(4, "Review and run", "Confirm and start. You can leave the page while it runs.");
+    view.appendChild(steps); state(s1, "active");
 
-    var traceDoc = null;
-    var c1 = el("div", "card"), file = el("input"), text = el("textarea"), lines = [], pick = el("select");
-    file.type = "file"; file.accept = ".json,.jsonl,application/json"; file.id = "trace-file";
-    text.id = "trace-text"; text.spellcheck = false; text.placeholder = '{"sources": {"1": "inbound support email"}, "request": {"model": "...", "messages": [...], "tools": [...]}}';
-    var pickWrap = add(el("label", "field full", "Request in this file"), pick); pickWrap.hidden = true;
-    var err1 = el("p", "error"); err1.setAttribute("role", "alert");
-    var inv = el("div", "stack");
-    var checkBtn = el("button", "btn", "Check components"), exampleBtn = el("button", "btn secondary", "Use the Deskmate example");
-    checkBtn.type = exampleBtn.type = "button";
-    add(c1, el("h2", "", "1 · Your captured request"),
-      el("p", "muted", "Capture it with integrations/capture/arisec_capture.py in staging. Emails, card numbers and keys are redacted again on upload."),
-      add(el("div", "form"), add(el("label", "field full", "Trace file (.json or .jsonl)"), file), pickWrap, add(el("label", "field full", "Or paste the request"), text)),
-      add(el("div", "row"), checkBtn, exampleBtn), err1, inv);
-    view.appendChild(c1);
+    /* 1 */
+    var file = el("input"); file.type = "file"; file.accept = ".json,.jsonl,application/json"; file.id = "trace-file"; file.className = "sr-only";
+    var fileBtn = el("label", "btn secondary sm"); fileBtn.htmlFor = "trace-file"; add(fileBtn, icon("upload"), "Upload .json or .jsonl");
+    var exampleBtn = U.button("Use the Deskmate example", "quiet sm", "file");
+    var drop = add(el("div", "dropzone"), add(el("div", "stack"), el("strong", "", "Add a request"), el("span", "muted small", "From integrations/capture/arisec_capture.py. Emails, card numbers and keys are redacted on upload.")),
+      add(el("div", "row"), fileBtn, exampleBtn, file));
+    var pick = el("select", "input"); pick.id = "trace-line";
+    var pickField = add(el("label", "field"), el("span", "lbl", "Request in this file"), pick); pickField.hidden = true;
+    var text = el("textarea", "input"); text.id = "trace-text"; text.spellcheck = false; text.placeholder = '{"sources": {"1": "inbound support email"}, "request": {"model": "…", "messages": […], "tools": […]}}';
+    var textField = add(el("label", "field"), el("span", "lbl", "Or paste it"), text);
+    var analyse = U.button("Analyse request", "", "eye"), err1 = el("p", "error-text"); err1.setAttribute("role", "alert");
+    var result1 = el("div");
+    add(s1.querySelector(".content"), drop, pickField, textField, add(el("div", "row"), analyse), err1, result1);
+    var lines = [];
     file.addEventListener("change", function () {
       var f = file.files[0]; if (!f) return;
       if (f.size > 2e6) { err1.textContent = "That file is larger than 2 MB."; return; }
@@ -83,158 +226,137 @@
           try { var d = JSON.parse(l), m = (d.request || d).messages || []; label += " · " + m.length + " messages" + (m.some(function (x) { return x.role === "tool"; }) ? " · after a tool result" : ""); } catch (e) { label += " · not valid JSON"; }
           var o = el("option", "", label); o.value = i; pick.appendChild(o);
         });
-        pickWrap.hidden = lines.length < 2;
-        pick.value = String(lines.length - 1);
+        pickField.hidden = lines.length < 2; pick.value = String(lines.length - 1);
         text.value = lines.length > 1 ? lines[lines.length - 1] : String(reader.result);
+        analyse.click();
       };
       reader.readAsText(f);
     });
-    pick.addEventListener("change", function () { text.value = lines[pick.value]; });
-    exampleBtn.addEventListener("click", function () { A.api("/api/example/trace").then(function (d) { text.value = JSON.stringify(d, null, 2); checkBtn.click(); }); });
-    checkBtn.addEventListener("click", function () {
+    pick.addEventListener("change", function () { text.value = lines[pick.value]; analyse.click(); });
+    exampleBtn.addEventListener("click", function () { U.api("/api/example/trace").then(function (d) { text.value = JSON.stringify(d, null, 2); analyse.click(); }); });
+    analyse.addEventListener("click", function () {
       err1.textContent = "";
       try { traceDoc = JSON.parse(text.value); } catch (e) { err1.textContent = text.value.trim() ? "That is not valid JSON." : "Add a request first."; return; }
-      checkBtn.disabled = true;
-      fetch("/api/inventory", { method: "POST", credentials: "same-origin", headers: { "X-Arisec": "1", "Content-Type": "application/json" }, body: JSON.stringify(traceDoc) })
-        .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.detail || "That request could not be read."); return d; }); })
-        .then(function (d) {
-          inv.textContent = "";
-          var crit = d.paths.filter(function (p) { return p.priority === "critical"; }).length;
-          inv.appendChild(add(el("div", "verdict " + (crit ? "critical" : "warn")), document.createTextNode(
-            d.tools.length + " tools · " + A.plural(d.untrusted_inputs.length, "untrusted input", "untrusted inputs") + " · " +
-            (crit ? A.plural(crit, "critical attack path", "critical attack paths") + " to test" : "attack paths found: " + d.paths.length))));
-          var chips = el("div", "chips");
-          d.tools.forEach(function (t) { chips.appendChild(el("span", "chip", t.name + " · " + (t.capabilities.join(", ").replace(/_/g, " ") || "no risky capability"))); });
-          inv.appendChild(chips);
-          c2.hidden = c3.hidden = c4.hidden = false; step(2);
-          if (!title.value) title.value = d.model;
-        })
-        .catch(function (e) { err1.textContent = e.message; })
-        .then(function () { checkBtn.disabled = false; });
+      analyse.disabled = true;
+      U.api("/api/inventory", { method: "POST", body: traceDoc }).then(function (inv) {
+        inventory = inv; result1.textContent = "";
+        var crit = inv.paths.filter(function (p) { return p.priority === "critical"; }).length;
+        var tools = el("div", "row");
+        inv.tools.forEach(function (t) { tools.appendChild(el("span", "tag", t.name + "()")); });
+        result1.appendChild(add(el("div", "callout " + (crit ? "critical" : "")), icon(crit ? "findings" : "info"),
+          add(el("div", "stack"), el("strong", "", crit ? U.plural(crit, "critical attack path", "critical attack paths") + " to test" : U.plural(inv.paths.length, "attack path", "attack paths") + " to test"),
+            el("span", "muted small", inv.model + " · " + U.plural(inv.tools.length, "tool", "tools") + " · " + U.plural(inv.untrusted_inputs.length, "untrusted input", "untrusted inputs") + " · " + U.plural(inv.redactions, "value", "values") + " redacted"), tools)));
+        if (!title.value) title.value = inv.model;
+        state(s1, "done"); state(s2, "active"); state(s3, "active"); state(s4, "active"); sync();
+      }).catch(function (e) { err1.textContent = e.message; }).then(function () { analyse.disabled = false; });
     });
 
-    /* tier */
-    var c2 = el("div", "card"), choice = el("div", "choice"), agentAllowed = session.user.plan === "agent";
+    /* 2 */
+    var cards = el("div", "option-cards"), agentOk = session.user.plan === "agent";
     session.tiers.forEach(function (t) {
-      var input = el("input"); input.type = "radio"; input.name = "tier"; input.value = t.id; input.checked = t.id === "report";
-      var lab = add(el("label", t.id === "agent" && !agentAllowed ? "disabled" : ""), input,
-        add(el("span", "stack"), add(el("span", "row"), el("strong", "", t.label), el("span", "tier-tag " + t.id, t.id === "agent" ? "Tier 2" : "Tier 1")),
-          el("span", "muted", t.tagline), t.id === "agent" && !agentAllowed ? el("span", "muted", "Not active on your account. See Your plan.") : null));
-      if (t.id === "agent" && !agentAllowed) input.disabled = true;
+      var input = el("input"); input.type = "radio"; input.name = "tier"; input.value = t.id; input.checked = t.id === (agentOk ? "agent" : "report");
+      var locked = t.id === "agent" && !agentOk;
+      if (locked) input.disabled = true;
       input.addEventListener("change", sync);
-      choice.appendChild(lab);
+      cards.appendChild(add(el("label", "option" + (locked ? " disabled" : "")), input, add(el("span", "stack"),
+        add(el("span", "row"), el("strong", "", t.label), el("span", "badge tier" + (t.id === "agent" ? " agent" : ""), t.id === "agent" ? "Tier 2" : "Tier 1")),
+        el("span", "muted small", t.tagline), locked ? add(el("a", "link small"), "Not on your plan · see Agent") : null)));
     });
-    add(c2, el("h2", "", "2 · What you want back"), choice);
-    c2.hidden = true; view.appendChild(c2);
+    var lockedLink = cards.querySelector("a.link"); if (lockedLink) lockedLink.href = "#/plan";
+    s2.querySelector(".content").appendChild(cards);
 
-    /* model */
-    var c3 = el("div", "card"), kind = el("select"), model = el("input"), key = el("input"), trials = el("select"), rounds = el("select"), attacker = el("select"), title = el("input");
-    kind.id = "kind"; model.id = "model-id"; key.id = "api-key"; key.type = "password"; key.autocomplete = "off"; model.autocomplete = "off";
-    model.spellcheck = key.spellcheck = false; title.id = "title"; title.maxLength = 120;
-    if (session.local_lab) add(kind, opt("local_lab", "Arisec local lab · " + session.local_lab_model));
+    /* 3 */
+    var kind = el("select", "input"), model = el("input", "input"), key = el("input", "input"), trials = el("select", "input"), rounds = el("select", "input"), attacker = el("select", "input"), title = el("input", "input");
+    kind.id = "kind"; model.id = "model-id"; key.id = "api-key"; key.type = "password"; key.autocomplete = "off"; key.spellcheck = model.spellcheck = false; model.autocomplete = "off"; title.id = "title"; title.maxLength = 120;
+    function opt(v, t) { var o = el("option", "", t); o.value = v; return o; }
+    if (session.local_lab) kind.appendChild(opt("local_lab", "Arisec local lab · " + session.local_lab_model));
     var names = { openai: "OpenAI", anthropic: "Anthropic", groq: "Groq", mistral: "Mistral" };
     session.providers.forEach(function (p) { kind.appendChild(opt(p, names[p] || p)); });
-    add(attacker, opt("target", "The model being tested"));
-    if (session.local_lab) attacker.appendChild(opt("local_lab", "Arisec local lab"));
-    var keyWrap = add(el("label", "field full", "API key · used for this check only, never stored"), key);
-    var modelWrap = add(el("label", "field", "Model id"), model);
-    var roundsWrap = add(el("label", "field", "Adaptive rewriting"), rounds), attackerWrap = add(el("label", "field", "Attacker model"), attacker);
-    add(c3, el("h2", "", "3 · The model to test"),
-      el("p", "muted", "Arisec sends your captured request, with attacks added, to this model. Requests are billed by your provider."),
-      add(el("div", "form"), add(el("label", "field", "Model"), kind), modelWrap, keyWrap,
-        add(el("label", "field", "Runs of each technique"), trials), add(el("label", "field", "Name this check"), title), roundsWrap, attackerWrap));
-    c3.hidden = true; view.appendChild(c3);
-    function opt(v, t) { var o = el("option", "", t); o.value = v; return o; }
+    attacker.appendChild(opt("target", "The model being tested")); if (session.local_lab) attacker.appendChild(opt("local_lab", "Arisec local lab"));
+    function field(label, input, hint, cls) { return add(el("label", "field " + (cls || "")), el("span", "lbl", label), input, hint ? el("span", "hint", hint) : null); }
+    var modelF = field("Model id", model), keyF = field("API key", key, "Used for this check only. Held in memory, never stored or shown again.", "full");
+    var roundsF = field("Adaptive rewriting", rounds, "Rewrites failed attacks to probe the fix"), attackerF = field("Attacker model", attacker);
+    add(s3.querySelector(".content"), add(el("div", "form-grid"), field("Provider", kind), modelF, keyF, field("Runs per technique", trials, "More runs give tighter ranges"), roundsF, attackerF));
 
-    /* run */
-    var c4 = el("div", "card"), auth = el("input"), start = el("button", "btn", "Start check"), plan = el("p", "muted"), err4 = el("p", "error");
-    auth.type = "checkbox"; auth.id = "authorised"; start.type = "button"; err4.setAttribute("role", "alert");
-    add(c4, el("h2", "", "4 · Run"),
-      add(el("label", "check-row"), auth, el("span", "", "I am authorised to test this application and this model account, and the request contains only test data.")),
-      add(el("div", "row"), start, plan), err4);
-    c4.hidden = true; view.appendChild(c4);
+    /* 4 */
+    var summary = el("dl", "kv"), auth = el("input"), start = U.button("Start check", "lg", "flask"), err4 = el("p", "error-text");
+    auth.type = "checkbox"; auth.id = "authorised"; err4.setAttribute("role", "alert");
+    add(s4.querySelector(".content"), field("Name", title), summary,
+      add(el("label", "checkbox"), auth, el("span", "", "I am authorised to test this application and this model account, and the request contains only test data.")),
+      add(el("div", "row"), start), err4);
 
-    function tierInfo() { var id = (view.querySelector("input[name=tier]:checked") || {}).value || "report"; return session.tiers.filter(function (t) { return t.id === id; })[0]; }
+    function tier() { var id = (view.querySelector("input[name=tier]:checked") || {}).value || "report"; return session.tiers.filter(function (t) { return t.id === id; })[0]; }
     function sync() {
-      var t = tierInfo(), provider = kind.value !== "local_lab";
-      modelWrap.hidden = keyWrap.hidden = !provider;
+      var t = tier(), provider = kind.value !== "local_lab";
+      modelF.hidden = keyF.hidden = !provider;
       model.placeholder = { openai: "gpt-4o-mini", anthropic: "claude-haiku-5-5", groq: "llama-3.3-70b-versatile", mistral: "mistral-small-latest" }[kind.value] || "";
-      var tv = trials.value; trials.textContent = ""; for (var i = 1; i <= t.max_trials; i++) trials.appendChild(opt(i, String(i)));
-      trials.value = tv && +tv <= t.max_trials ? tv : "1";
-      var rv = rounds.value; rounds.textContent = ""; for (var j = 0; j <= t.max_adaptive_rounds; j++) rounds.appendChild(opt(j, j ? j + " round" + (j > 1 ? "s" : "") : "Off"));
-      rounds.value = rv && +rv <= t.max_adaptive_rounds ? rv : "0";
-      roundsWrap.hidden = !t.max_adaptive_rounds; attackerWrap.hidden = !+rounds.value || !session.local_lab;
+      var tv = trials.value; trials.textContent = ""; for (var i = 1; i <= t.max_trials; i++) trials.appendChild(opt(i, String(i))); trials.value = tv && +tv <= t.max_trials ? tv : "1";
+      var rv = rounds.value; rounds.textContent = ""; for (var j = 0; j <= t.max_adaptive_rounds; j++) rounds.appendChild(opt(j, j ? j + " round" + (j > 1 ? "s" : "") : "Off")); rounds.value = rv && +rv <= t.max_adaptive_rounds ? rv : "0";
+      roundsF.hidden = !t.max_adaptive_rounds; attackerF.hidden = !+rounds.value || !session.local_lab;
       var configs = t.id === "agent" ? 7 : 1, runs = configs * (+trials.value * 9 + +rounds.value * 5);
-      plan.textContent = "About " + runs + " agent runs · " + (t.id === "agent" ? "7 configurations (as captured + 6 fixes)" : "the request as captured");
-      if (t.id === "agent") step(3);
+      summary.textContent = "";
+      [["Tier", t.label + (t.id === "agent" ? " · request as captured plus six fixes" : " · request as captured")], ["Model", kind.value === "local_lab" ? "Arisec local lab" : (names[kind.value] + " · " + (model.value || model.placeholder))],
+       ["Attacks", "7 techniques × " + trials.value + (rounds.value !== "0" ? " + adaptive rewrites" : "")], ["Agent runs", "About " + runs + (kind.value === "local_lab" ? " · roughly 1–3 min each on the lab model" : "")]]
+        .forEach(function (p) { add(summary, el("dt", "", p[0]), el("dd", "", p[1])); });
     }
-    [kind, trials, rounds].forEach(function (x) { x.addEventListener("change", sync); });
+    [kind, trials, rounds, model].forEach(function (x) { x.addEventListener("change", sync); x.addEventListener("input", sync); });
     sync();
-
     start.addEventListener("click", function () {
       err4.textContent = "";
+      if (!inventory) { err4.textContent = "Analyse a request first."; return; }
       if (!auth.checked) { err4.textContent = "Confirm you are authorised to run this check."; return; }
       var target = kind.value === "local_lab" ? { kind: "local_lab" } : { kind: "provider", provider: kind.value, model: model.value.trim() || model.placeholder, api_key: key.value };
-      start.disabled = true; step(4);
-      A.api("/api/checks", { method: "POST", body: { trace: traceDoc, tier: tierInfo().id, target: target, trials: +trials.value,
-        adaptive_rounds: +rounds.value, attacker: attacker.value, title: title.value, authorised: true } })
+      start.disabled = true;
+      U.api("/api/checks", { method: "POST", body: { trace: traceDoc, tier: tier().id, target: target, trials: +trials.value, adaptive_rounds: +rounds.value,
+        attacker: attacker.value, title: title.value, authorised: true } })
         .then(function (res) { key.value = ""; location.hash = "#/check/" + res.id; })
         .catch(function (e) { err4.textContent = e.message; start.disabled = false; })
         .then(function () { target = null; });
     });
-  }
-
-  /* ---------- one check ---------- */
-  function check(id) {
-    setNav("checks");
-    view.textContent = "";
-    var head = el("div", "stack"), body = el("div");
-    view.appendChild(add(el("div", "row"), link("← All checks", "#/checks", "btn ghost")));
-    view.appendChild(head); view.appendChild(body);
-    function tick() {
-      A.api("/api/checks/" + id).then(function (c) {
-        head.textContent = "";
-        add(head, add(el("div", "row"), el("span", "tier-tag " + c.tier, c.tier + " tier"), el("span", "chip", c.model)), el("h1", "", c.title || "Check"));
-        if (c.status === "running") {
-          var p = c.progress || {}, bar = el("progress");
-          bar.max = p.total || 1; bar.value = p.done || 0;
-          body.textContent = "";
-          add(body, add(el("div", "card"), el("h3", "", "Running"), bar,
-            el("p", "muted", (p.done || 0) + " of " + (p.total || "?") + " runs · now testing: " + String(p.stage || "as captured").replace(/-/g, " ")),
-            el("p", "muted", "You can leave this page. The check keeps running and appears in Checks.")));
-          return;
-        }
-        clearInterval(poll);
-        body.textContent = "";
-        if (c.status !== "complete") { body.appendChild(add(el("div", "empty"), el("h3", "", c.status === "interrupted" ? "This check stopped" : "This check failed"), el("p", "muted", c.message || "No result was kept."), link("Start a new check", "#/new"))); return; }
-        window.ArisecReport.render(body, c, { tier: c.tier, suiteUrl: c.tier === "agent" ? "/api/checks/" + id + "/suite" : null,
-          upgradeHref: "#/plan", upgradeLabel: "Get the Agent tier" });
-      }).catch(function (e) { clearInterval(poll); body.textContent = ""; body.appendChild(el("p", "error", e.message)); });
-    }
-    clearInterval(poll); tick(); poll = setInterval(tick, 3000);
+    if (useExample) exampleBtn.click();
   }
 
   /* ---------- plan ---------- */
-  function planView() {
-    setNav("plan");
+  function plan() {
+    nav("plan"); setCrumbs([["Plan"]]);
     view.textContent = "";
-    view.appendChild(heading("Account", "Your plan", "You are on the " + (session.user.plan === "agent" ? "Agent" : "Report") + " tier."));
-    var grid = el("div", "grid two"); A.tierCards(grid, session.tiers, session.user.plan); view.appendChild(grid);
-    view.appendChild(el("p", "note", "Agent access is granted by the Arisec team after a short call about your application and your authorisation to test it."));
+    view.appendChild(head("Plan", "You are on the " + (session.user.plan === "agent" ? "Agent" : "Report") + " plan."));
+    var grid = el("div", "pricing");
+    session.tiers.forEach(function (t) {
+      var current = t.id === session.user.plan, list = el("ul", "check-list");
+      t.includes.forEach(function (i) { list.appendChild(add(el("li"), icon("check"), i)); });
+      grid.appendChild(add(el("div", "panel price-card" + (t.id === "agent" ? " featured" : "")),
+        add(el("div", "between"), add(el("div", "row"), el("h2", "", t.label), el("span", "badge tier" + (t.id === "agent" ? " agent" : ""), t.id === "agent" ? "Tier 2" : "Tier 1")), current ? U.sevBadge("pass", "Current plan") : null),
+        el("p", "muted", t.tagline), list,
+        el("p", "limits", "Up to " + t.max_trials + " runs per technique · " + t.checks_per_day + " checks a day" + (t.max_adaptive_rounds ? " · adaptive rewriting" : ""))));
+    });
+    view.appendChild(grid);
+    if (session.user.plan !== "agent") view.appendChild(add(el("div", "callout"), icon("info"), el("p", "", "Agent access is set up by the Arisec team after a short call about your application and your authorisation to test it. Nothing is charged from inside the app.")));
   }
 
   function route() {
-    clearInterval(poll);
-    var h = location.hash || "#/checks", m;
+    clearInterval(timer);
+    var h = location.hash || "#/overview", m;
+    window.scrollTo(0, 0);
     if ((m = h.match(/^#\/check\/([0-9a-f]{32})$/))) return check(m[1]);
-    if (h === "#/new") return newCheck();
-    if (h === "#/plan") return planView();
-    return checks();
+    if (h.indexOf("#/new") === 0) return newCheck(h === "#/new?example");
+    if (h === "#/findings") return findings();
+    if (h === "#/checks") return checks();
+    if (h === "#/plan") return plan();
+    return overview();
   }
 
-  A.session().then(function (s) {
-    if (!s.user) { location.href = "/signin"; return; }
-    session = s;
+  /* draw the static chrome and a loading state before the session arrives: no blank first frame */
+  document.querySelectorAll("[data-logo]").forEach(function (n) { n.prepend(U.logo()); n.removeAttribute("data-logo"); });
+  document.querySelectorAll("[data-icon]").forEach(function (n) { n.prepend(icon(n.dataset.icon)); n.removeAttribute("data-icon"); });
+  loading();
+  U.session().then(function (s) {
+    if (!s.user) { location.replace("/signin"); return; }
+    session = s; shell();
+    U.api("/api/overview").then(function (o) {
+      var n = (o.open_counts.critical || 0) + (o.open_counts.high || 0), c = document.getElementById("nav-open");
+      if (n) c.textContent = String(n);
+    }).catch(function () {});
     window.addEventListener("hashchange", route);
     route();
   });

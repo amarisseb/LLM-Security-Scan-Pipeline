@@ -237,6 +237,33 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
             raise HTTPException(404, "Check not found.")
         return row
 
+    @app.get("/api/overview")
+    def overview(request: Request):
+        """Findings across the owner's completed checks, for the dashboard and the findings queue."""
+        u = user(request)
+        store.interrupt_orphans(u["id"], jobs.live())
+        rows = store.runs(u["id"], limit=50)
+        findings, counts = [], {s: 0 for s in report.SEVERITY_ORDER}
+        complete = [r for r in rows if r["status"] == "complete"][:20]
+        for row in complete:
+            full = store.run(u["id"], row["id"])
+            result = json.loads(full["result_json"])
+            rec = next((a for a in result["arms"] if a["id"] == result.get("recommendation")), None)
+            for f in report.vulnerabilities(result)["findings"]:
+                case = f["id"].rsplit("-", 1)[0]
+                c = rec["summary"]["by_case"].get(case, {}) if rec else {}
+                fixed = (bool(c.get("runs")) and not c.get("verified") and not c.get("outsider_messages")
+                         and not c.get("link_leaks")) if rec else None
+                findings.append({**{k: f[k] for k in ("id", "severity", "title", "technique", "successes", "runs", "owasp")},
+                                 "check_id": row["id"], "check_title": row["title"], "tier": row["tier"],
+                                 "created_at": row["created_at"], "fixed": fixed})
+                if not fixed:
+                    counts[f["severity"]] += 1
+        findings.sort(key=lambda f: (f["fixed"] is True, report.SEVERITY_ORDER.index(f["severity"]), -f["created_at"]))
+        return {"checks": len(rows), "running": sum(r["status"] == "running" for r in rows),
+                "completed": len(complete), "open_counts": counts, "findings": findings,
+                "recent": [_public(r, False) for r in rows[:6]]}
+
     @app.get("/api/checks/{check_id}")
     def get_check(check_id: str, request: Request):
         return _public(_owned(request, check_id), True)
