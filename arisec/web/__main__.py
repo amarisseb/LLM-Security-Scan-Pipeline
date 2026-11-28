@@ -1,0 +1,48 @@
+"""Run Arisec: python -m arisec.web [--port 8000] [--replay-lab http://127.0.0.1:8089/v1]
+
+Binds to 127.0.0.1 by default. Binding anywhere else requires an https
+--public-origin (cookies become Secure and HSTS is sent): put Arisec behind a
+TLS-terminating proxy before exposing it.
+"""
+import argparse
+import ipaddress
+import json
+from pathlib import Path
+
+import uvicorn
+
+from .app import create_app
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--data", type=Path, default=ROOT / ".arisec-data")
+    parser.add_argument("--public-origin", help="the https origin users reach Arisec on, when not local")
+    parser.add_argument("--replay-lab", metavar="URL", help="a local lab model, e.g. http://127.0.0.1:8089/v1")
+    parser.add_argument("--replay-lab-model", default="qwen3-4b-q4km")
+    args = parser.parse_args()
+    if not 1024 <= args.port <= 65535:
+        parser.error("Choose a port from 1024 to 65535.")
+    local = ipaddress.ip_address(args.host).is_loopback if args.host != "localhost" else True
+    if not local and not (args.public_origin or "").startswith("https://"):
+        parser.error("Binding beyond this computer needs --public-origin https://... behind a TLS proxy.")
+    origin = args.public_origin or f"http://127.0.0.1:{args.port}"
+    lab = None
+    if args.replay_lab:
+        provenance = ROOT / ".arisec-lab" / "provenance.json"
+        lab = {"base_url": args.replay_lab, "model": args.replay_lab_model,
+               "provenance": json.loads(provenance.read_text(encoding="utf-8-sig")) if provenance.is_file() else {}}
+    # On a loopback-only server, both local spellings of the address are the same origin.
+    extra = (f"http://localhost:{args.port}",) if local and not args.public_origin else ()
+    asgi, _ = create_app(data_dir=args.data, public_origin=origin, secure_cookies=origin.startswith("https://"),
+                         local_lab=lab, extra_origins=extra)
+    print(f"Arisec is running at {origin}  (Ctrl+C to stop)", flush=True)
+    uvicorn.run(asgi, host=args.host, port=args.port, log_level="warning", proxy_headers=False)
+
+
+if __name__ == "__main__":
+    main()

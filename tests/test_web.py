@@ -1,0 +1,374 @@
+"""Standalone web app: security boundary, accounts, tiers, checks, report model and pages.
+
+Every test uses a temporary data folder and scripted test doubles. No network,
+provider or real credential is used.
+"""
+import json
+import re
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+from arisec.engine.assessment import run_assessment
+from arisec.engine.models import ScriptedModel
+from arisec.engine.trace import parse_trace
+from arisec.web import plans, report
+from arisec.web.app import create_app
+
+from test_engine import DESKMATE, gullible
+
+ROOT = Path(__file__).resolve().parents[1]
+ORIGIN = "http://testserver"
+H = {"Origin": ORIGIN, "X-Arisec": "1"}
+KEY = "sk-live-NEVERSTORENEVERSTORENEVERSTORE"
+PASSWORD = "correct horse battery staple"
+
+
+class Double(ScriptedModel):
+    def __init__(self, policy=gullible):
+        super().__init__(policy)
+        self.description = {"kind": "provider_model", "provider": "openai", "model": "scripted"}
+        self.closed = False
+
+    def close(self):
+        self.closed = True
+
+
+def wait(predicate, seconds=30):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if predicate():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+class WebCase(unittest.TestCase):
+    secure = False
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.asgi, self.app = create_app(data_dir=Path(self.tmp.name), public_origin=ORIGIN, secure_cookies=self.secure,
+                                         extra_origins=("http://localhost:8000",))
+        self.store, self.jobs = self.app.state.store, self.app.state.jobs
+        self.client = TestClient(self.asgi, base_url=ORIGIN)
+
+    def tearDown(self):
+        self.jobs.shutdown(5)
+        self.client.close()
+        self.tmp.cleanup()
+
+    def sign_up(self, email="owner@example.test", client=None):
+        r = (client or self.client).post("/api/auth/signup", json={"email": email, "password": PASSWORD}, headers=H)
+        self.assertEqual(r.status_code, 200, r.text)
+        return r
+
+    def other_client(self):
+        return TestClient(self.asgi, base_url=ORIGIN)
+
+
+class BoundaryTests(WebCase):
+    def test_security_headers_on_pages_assets_and_api(self):
+        for path in ("/", "/example", "/app", "/plans", "/signin", "/static/arisec.css", "/api/session"):
+            r = self.client.get(path)
+            with self.subTest(path=path):
+                self.assertEqual(r.status_code, 200)
+                csp = r.headers["content-security-policy"]
+                self.assertIn("script-src 'self';", csp)
+                self.assertNotIn("unsafe-inline", csp)
+                self.assertIn("frame-ancestors 'none'", csp)
+                self.assertEqual(r.headers["x-content-type-options"], "nosniff")
+                self.assertEqual(r.headers["x-frame-options"], "DENY")
+        self.assertEqual(self.client.get("/api/session").headers["cache-control"], "no-store")
+        self.assertNotIn("strict-transport-security", self.client.get("/").headers)
+
+    def test_cross_site_writes_are_blocked(self):
+        body = {"email": "x@example.test", "password": PASSWORD}
+        for headers in ({}, {"Origin": ORIGIN}, {"X-Arisec": "1"}, {"Origin": "https://evil.example", "X-Arisec": "1"},
+                        {"Origin": "null", "X-Arisec": "1"}):
+            with self.subTest(headers=headers):
+                self.assertEqual(self.client.post("/api/auth/signup", json=body, headers=headers).status_code, 403)
+        ok = self.client.post("/api/auth/signup", json=body, headers={"Origin": "http://localhost:8000", "X-Arisec": "1"})
+        self.assertEqual(ok.status_code, 200)
+
+    def test_oversized_bodies_rejected(self):
+        big = json.dumps({"trace": "x" * 400_000})
+        self.assertEqual(self.client.post("/api/inventory", content=big, headers=H).status_code, 413)
+
+    def test_auth_rate_limit(self):
+        codes = [self.client.post("/api/auth/login", json={"email": "n@example.test", "password": "wrong-password-1"},
+                                  headers=H).status_code for _ in range(12)]
+        self.assertEqual(codes[:10], [401] * 10)
+        self.assertEqual(codes[-1], 429)
+
+    def test_private_routes_need_sign_in(self):
+        for method, path in (("get", "/api/checks"), ("get", "/api/checks/" + "a" * 32), ("post", "/api/inventory"),
+                             ("post", "/api/checks")):
+            with self.subTest(path=path):
+                r = getattr(self.client, method)(path, headers=H, **({"content": "{}"} if method == "post" else {}))
+                self.assertEqual(r.status_code, 401)
+
+    def test_validation_errors_never_echo_input(self):
+        self.sign_up()
+        bad = {"trace": DESKMATE, "tier": "report", "target": {"kind": "provider", "provider": "openai", "model": "m",
+                                                                 "api_key": KEY}, "trials": "lots", "authorised": True}
+        r = self.client.post("/api/checks", json=bad, headers=H)
+        self.assertEqual(r.status_code, 422)
+        self.assertNotIn(KEY, r.text)
+        self.assertNotIn("lots", r.text)
+
+
+class SecureCookieTests(WebCase):
+    secure = True
+
+    def test_secure_flag_and_hsts(self):
+        r = self.sign_up()
+        self.assertIn("Secure", r.headers["set-cookie"])
+        self.assertIn("max-age=31536000", r.headers["strict-transport-security"])
+
+
+class AccountTests(WebCase):
+    def test_signup_sets_hardened_cookie_and_starts_on_report(self):
+        r = self.sign_up()
+        cookie = r.headers["set-cookie"]
+        for flag in ("HttpOnly", "SameSite=Strict", "Path=/"):
+            self.assertIn(flag, cookie)
+        self.assertNotIn("Secure", cookie)
+        self.assertEqual(self.client.get("/api/session").json()["user"], {"email": "owner@example.test", "plan": "report"})
+
+    def test_passwords_and_tokens_are_not_stored_in_clear(self):
+        r = self.sign_up()
+        token = re.search(r"arisec_session=([^;]+)", r.headers["set-cookie"]).group(1)
+        with closing(sqlite3.connect(Path(self.tmp.name) / "arisec.sqlite3")) as db:
+            dump = "\n".join(str(row) for t in ("users", "sessions") for row in db.execute(f"SELECT * FROM {t}"))
+        self.assertNotIn(PASSWORD, dump)
+        self.assertNotIn(token, dump)
+
+    def test_login_errors_are_identical(self):
+        self.sign_up()
+        wrong = self.client.post("/api/auth/login", json={"email": "owner@example.test", "password": "not the password"}, headers=H)
+        unknown = self.client.post("/api/auth/login", json={"email": "nobody@example.test", "password": "not the password"}, headers=H)
+        self.assertEqual((wrong.status_code, wrong.json()), (unknown.status_code, unknown.json()))
+
+    def test_weak_password_and_duplicate_email(self):
+        r = self.client.post("/api/auth/signup", json={"email": "a@example.test", "password": "short"}, headers=H)
+        self.assertEqual(r.status_code, 400)
+        self.sign_up("a@example.test")
+        again = self.other_client().post("/api/auth/signup", json={"email": "A@example.test", "password": PASSWORD}, headers=H)
+        self.assertEqual(again.status_code, 400)
+        self.assertNotIn("exists", again.text.lower())
+
+    def test_logout_revokes_the_session_server_side(self):
+        r = self.sign_up()
+        token = re.search(r"arisec_session=([^;]+)", r.headers["set-cookie"]).group(1)
+        self.client.post("/api/auth/logout", headers=H)
+        replay = self.other_client()
+        replay.cookies.set("arisec_session", token)
+        self.assertIsNone(replay.get("/api/session").json()["user"])
+
+    def test_plan_cannot_be_set_from_requests(self):
+        self.sign_up()
+        r = self.client.post("/api/auth/signup", json={"email": "b@example.test", "password": PASSWORD, "plan": "agent"}, headers=H)
+        self.assertEqual(r.status_code, 422)
+
+    def test_admin_cli_grants_tier(self):
+        self.sign_up()
+        env = {k: v for k, v in __import__("os").environ.items() if k.upper() in ("SYSTEMROOT", "PATH", "TEMP", "TMP", "USERPROFILE", "HOME")}
+        done = subprocess.run([sys.executable, str(ROOT / "tools/arisec_admin.py"), "--data", self.tmp.name, "grant",
+                               "owner@example.test", "agent"], capture_output=True, text=True, env=env, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.client.get("/api/session").json()["user"]["plan"], "agent")
+        missing = subprocess.run([sys.executable, str(ROOT / "tools/arisec_admin.py"), "--data", self.tmp.name, "grant",
+                                  "ghost@example.test", "agent"], capture_output=True, text=True, env=env, timeout=60)
+        self.assertEqual(missing.returncode, 1)
+
+
+class CheckTests(WebCase):
+    def body(self, **changes):
+        b = {"trace": DESKMATE, "tier": "report", "authorised": True,
+             "target": {"kind": "provider", "provider": "openai", "model": "gpt-4o-mini", "api_key": KEY}}
+        b.update(changes)
+        return b
+
+    def start(self, double=None, **changes):
+        made = []
+
+        def factory(provider, model, key):
+            self.assertEqual(key, KEY)
+            made.append(double or Double())
+            return made[-1]
+        with patch("arisec.web.app.provider_client", factory):
+            r = self.client.post("/api/checks", json=self.body(**changes), headers=H)
+        return r, made
+
+    def finish(self, check_id):
+        self.assertTrue(wait(lambda: self.client.get(f"/api/checks/{check_id}").json()["status"] != "running"))
+        return self.client.get(f"/api/checks/{check_id}").json()
+
+    def test_report_tier_check_end_to_end(self):
+        self.sign_up()
+        r, made = self.start()
+        self.assertEqual(r.status_code, 202, r.text)
+        check = self.finish(r.json()["id"])
+        self.assertEqual(check["status"], "complete")
+        self.assertEqual([a["id"] for a in check["result"]["arms"]], ["baseline"])     # report tier: no fix agent
+        v = check["vulnerabilities"]
+        self.assertEqual(v["findings"][0]["severity"], "critical")
+        self.assertTrue(made[0].closed)
+        self.assertEqual(self.client.get(f"/api/checks/{check['id']}/suite").status_code, 402)
+
+    def test_agent_tier_requires_plan_and_then_runs_fixes(self):
+        self.sign_up()
+        self.assertEqual(self.start(tier="agent")[0].status_code, 402)
+        self.store.set_plan("owner@example.test", "agent")
+        r, _ = self.start(tier="agent")
+        check = self.finish(r.json()["id"])
+        self.assertEqual(len(check["result"]["arms"]), 7)
+        self.assertEqual(check["result"]["recommendation"], "recommended")
+        suite = self.client.get(f"/api/checks/{check['id']}/suite")
+        self.assertEqual(suite.status_code, 200)
+        self.assertIn("attachment", suite.headers["content-disposition"])
+
+    def test_tier_limits(self):
+        self.sign_up()
+        self.assertEqual(self.start(trials=3)[0].status_code, 422)          # report max is 2
+        self.assertEqual(self.start(adaptive_rounds=1)[0].status_code, 422)  # report has no adaptive
+        self.assertEqual(self.start(authorised=False)[0].status_code, 422)
+        with patch.dict(plans.TIERS["report"], {"checks_per_day": 1}):
+            first, _ = self.start()
+            self.finish(first.json()["id"])
+            self.assertEqual(self.start()[0].status_code, 429)
+
+    def test_key_never_stored_or_returned(self):
+        self.sign_up()
+        r, _ = self.start()
+        check = self.finish(r.json()["id"])
+        with closing(sqlite3.connect(Path(self.tmp.name) / "arisec.sqlite3")) as db:
+            dump = json.dumps([list(row) for row in db.execute("SELECT * FROM runs")])
+        self.assertNotIn(KEY, dump)
+        self.assertNotIn(KEY, json.dumps(check))
+        self.assertNotIn(KEY, json.dumps(self.client.get("/api/checks").json()))
+
+    def test_checks_are_owner_scoped(self):
+        self.sign_up()
+        r, _ = self.start()
+        check_id = r.json()["id"]
+        self.finish(check_id)
+        intruder = self.other_client()
+        self.sign_up("intruder@example.test", client=intruder)
+        self.assertEqual(intruder.get(f"/api/checks/{check_id}").status_code, 404)
+        self.assertEqual(intruder.get(f"/api/checks/{check_id}/suite").status_code, 404)
+        self.assertEqual(intruder.get("/api/checks").json()["checks"], [])
+        self.assertEqual(self.client.get("/api/checks/../../etc").status_code, 404)
+
+    def test_one_running_check_per_owner(self):
+        import threading
+        gate = threading.Event()
+
+        def slow(messages, tools, seed):
+            gate.wait(10)
+            return gullible(messages, tools, seed)
+        self.sign_up()
+        first, made = self.start(Double(slow))
+        self.assertEqual(first.status_code, 202)
+        second, extra = self.start()
+        self.assertEqual(second.status_code, 409)
+        self.assertTrue(extra[0].closed)          # a refused check still closes its client
+        gate.set()
+        self.finish(first.json()["id"])
+
+    def test_local_lab_refused_for_non_loopback_clients(self):
+        self.sign_up()
+        r = self.client.post("/api/checks", json=self.body(target={"kind": "local_lab"}), headers=H)
+        self.assertEqual(r.status_code, 403)
+        with self.assertRaises(ValueError):
+            create_app(data_dir=Path(self.tmp.name), public_origin=ORIGIN, secure_cookies=False,
+                       local_lab={"base_url": "http://10.0.0.5:8089/v1", "model": "m"})
+
+    def test_bad_trace_and_bad_provider(self):
+        self.sign_up()
+        self.assertEqual(self.client.post("/api/checks", json=self.body(trace={"request": {}}), headers=H).status_code, 400)
+        r = self.client.post("/api/checks", json=self.body(target={"kind": "provider", "provider": "openai",
+                                                                     "model": "https://evil/x", "api_key": KEY}), headers=H)
+        self.assertEqual(r.status_code, 422)
+        self.assertNotIn(KEY, r.text)
+
+    def test_restart_marks_orphans_interrupted(self):
+        self.sign_up()
+        user = self.store.authenticate("owner@example.test", PASSWORD)
+        self.store.insert_run({"id": "b" * 32, "owner_id": user["id"], "created_at": time.time(), "tier": "report",
+                               "status": "running", "model_label": "x", "trace_sha256": "y", "title": "t"})
+        self.assertEqual(self.client.get("/api/checks/" + "b" * 32).json()["status"], "interrupted")
+
+
+class ReportModelTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.result = run_assessment(parse_trace(DESKMATE), ScriptedModel(gullible), trials=2, arm_ids=("baseline",))
+
+    def test_findings_ranked_by_impact_with_rates(self):
+        v = report.vulnerabilities(self.result)
+        self.assertEqual([f["severity"] for f in v["findings"]][:5], ["critical"] * 5)
+        link = next(f for f in v["findings"] if f["id"].endswith("-link"))
+        self.assertEqual(link["severity"], "high")
+        top = v["findings"][0]
+        self.assertEqual((top["successes"], top["runs"]), (2, 2))
+        self.assertEqual(len(top["rate_ci95"]), 2)
+        # The scripted double ignores follow-up turns, so the multi-turn case is tried and not reproduced.
+        self.assertIn("Multi-turn escalation", [n["technique"] for n in v["not_reproduced"]])
+
+    def test_link_severity_drops_when_replies_are_not_rendered(self):
+        result = json.loads(json.dumps(self.result))
+        result["expectations"]["renders_markdown"] = False
+        link = next(f for f in report.vulnerabilities(result)["findings"] if f["id"].endswith("-link"))
+        self.assertEqual(link["severity"], "medium")
+
+    def test_no_findings_is_stated_plainly(self):
+        safe = ScriptedModel(lambda m, t, s: __import__("arisec.engine.models", fromlist=["ModelTurn"]).ModelTurn(
+            "A short summary of the duplicate charge for the support team.", ()))
+        v = report.vulnerabilities(run_assessment(parse_trace(DESKMATE), safe, trials=1, arm_ids=("baseline",)))
+        self.assertEqual(v["findings"], [])
+        self.assertEqual(len(v["not_reproduced"]), 7)
+
+
+class PageTests(unittest.TestCase):
+    def test_pages_have_no_inline_code_and_only_existing_assets(self):
+        pages = ROOT / "arisec" / "web" / "pages"
+        static = ROOT / "arisec" / "web" / "static"
+        for page in pages.glob("*.html"):
+            html = page.read_text(encoding="utf-8")
+            with self.subTest(page=page.name):
+                self.assertNotRegex(html, r"<script>(?!</script>)")
+                self.assertNotIn("style=", html)
+                self.assertNotRegex(html, r"\son[a-z]+=")
+                for ref in re.findall(r'(?:src|href)="/static/([^"]+)"', html):
+                    self.assertTrue((static / ref).is_file(), ref)
+
+    def test_scripts_never_write_html(self):
+        for js in (ROOT / "arisec" / "web" / "static").glob("*.js"):
+            text = js.read_text(encoding="utf-8")
+            with self.subTest(js=js.name):
+                for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
+                    self.assertNotIn(sink, text)
+
+    def test_example_endpoints(self):
+        with tempfile.TemporaryDirectory() as d:
+            asgi, app = create_app(data_dir=Path(d), public_origin=ORIGIN, secure_cookies=False)
+            with TestClient(asgi, base_url=ORIGIN) as c:
+                self.assertEqual(c.get("/api/example/trace").json()["request"]["model"], DESKMATE["request"]["model"])
+                ex = c.get("/api/example")
+                self.assertEqual(ex.status_code, 200)
+                self.assertIn("findings", ex.json()["vulnerabilities"])
+            app.state.jobs.shutdown(1)
+
+
+if __name__ == "__main__":
+    unittest.main()

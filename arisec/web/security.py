@@ -1,0 +1,138 @@
+"""Outermost ASGI boundary: headers, body limits, rate limits, CSRF and sessions.
+
+Order of checks for every HTTP request:
+1. Per-IP rate limit (tighter for sign-in and sign-up).
+2. Body size limit, enforced while streaming (no full read before the check).
+3. Unsafe methods must be same-origin: the Origin header must match the
+   configured public origin, and the custom `X-Arisec` header must be present
+   (a cross-site form cannot set it).
+4. The session cookie is resolved to a user and placed in `scope["state"]`.
+   Identity is never taken from request bodies.
+Every response gets the security headers, including a CSP that allows only
+same-origin scripts (no inline script), styles and connections.
+"""
+from __future__ import annotations
+
+import threading
+import time
+from http.cookies import SimpleCookie
+
+from starlette.responses import JSONResponse
+
+COOKIE = "arisec_session"
+MAX_BODY_BYTES = 300 * 1024
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; "
+       "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+
+
+class RateLimiter:
+    def __init__(self, limit: int, window: float = 60.0, max_keys: int = 20000):
+        self.limit, self.window, self.max_keys = limit, window, max_keys
+        self._hits: dict[str, tuple[int, float]] = {}
+        self._lock = threading.Lock()
+
+    def allow(self, key: str) -> bool:
+        now = time.monotonic()
+        with self._lock:
+            if len(self._hits) >= self.max_keys:
+                self._hits = {k: v for k, v in self._hits.items() if v[1] > now}
+                if len(self._hits) >= self.max_keys:
+                    return False
+            count, end = self._hits.get(key, (0, now + self.window))
+            if end <= now:
+                count, end = 0, now + self.window
+            self._hits[key] = (count + 1, end)
+            return count < self.limit
+
+
+class SecurityMiddleware:
+    def __init__(self, app, *, store, public_origin: str, secure_cookies: bool, extra_origins=(),
+                 request_limit: int = 240, auth_limit: int = 10):
+        self.app, self.store = app, store
+        self.origins = {public_origin.rstrip("/")} | {o.rstrip("/") for o in extra_origins}
+        self.secure_cookies = secure_cookies
+        self.requests, self.auth = RateLimiter(request_limit), RateLimiter(auth_limit)
+
+    def _headers(self, scope, headers):
+        drop = {b"content-security-policy", b"x-content-type-options", b"referrer-policy", b"x-frame-options",
+                b"permissions-policy", b"cross-origin-opener-policy", b"strict-transport-security"}
+        out = [(k, v) for k, v in headers if k.lower() not in drop]
+        out += [(b"content-security-policy", CSP.encode()), (b"x-content-type-options", b"nosniff"),
+                (b"referrer-policy", b"no-referrer"), (b"x-frame-options", b"DENY"),
+                (b"permissions-policy", b"camera=(), microphone=(), geolocation=(), payment=()"),
+                (b"cross-origin-opener-policy", b"same-origin")]
+        if scope["path"].startswith("/api/") and not any(k.lower() == b"cache-control" for k, _ in out):
+            out.append((b"cache-control", b"no-store"))
+        if self.secure_cookies:
+            out.append((b"strict-transport-security", b"max-age=31536000; includeSubDomains"))
+        return out
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def secured_send(message):
+            if message["type"] == "http.response.start":
+                message = {**message, "headers": self._headers(scope, message.get("headers", []))}
+            await send(message)
+
+        async def reject(status, detail):
+            await JSONResponse({"detail": detail}, status_code=status)(scope, receive, secured_send)
+
+        headers = {k.lower(): v for k, v in scope.get("headers", [])}
+        peer = (scope.get("client") or ("unknown", 0))[0]
+        path, method = scope.get("path", ""), scope.get("method", "GET")
+        if not self.requests.allow(peer):
+            await reject(429, "Too many requests. Wait a minute and try again.")
+            return
+        if path in ("/api/auth/login", "/api/auth/signup") and not self.auth.allow(peer):
+            await reject(429, "Too many sign-in attempts. Wait a minute and try again.")
+            return
+        length = headers.get(b"content-length")
+        if length is not None and (not length.isdigit() or int(length) > MAX_BODY_BYTES):
+            await reject(413, "That request is too large.")
+            return
+        if method not in ("GET", "HEAD", "OPTIONS"):
+            origin = headers.get(b"origin", b"").decode("latin-1")
+            if origin not in self.origins or headers.get(b"x-arisec") != b"1":
+                await reject(403, "Request blocked: it did not come from the Arisec app.")
+                return
+
+        received = {"bytes": 0}
+
+        async def bounded_receive():
+            message = await receive()
+            if message["type"] == "http.request":
+                received["bytes"] += len(message.get("body", b""))
+                if received["bytes"] > MAX_BODY_BYTES:
+                    raise _TooLarge()
+            return message
+
+        token = None
+        if b"cookie" in headers:
+            cookie = SimpleCookie()
+            try:
+                cookie.load(headers[b"cookie"].decode("latin-1"))
+                token = cookie[COOKIE].value if COOKIE in cookie else None
+            except Exception:
+                token = None
+        state = scope.setdefault("state", {})
+        state["user"] = self.store.session_user(token)
+        state["session_token"] = token
+        try:
+            await self.app(scope, bounded_receive, secured_send)
+        except _TooLarge:
+            await reject(413, "That request is too large.")
+
+
+class _TooLarge(Exception):
+    pass
+
+
+def session_cookie(token: str, *, secure: bool, clear: bool = False) -> str:
+    parts = [f"{COOKIE}={'' if clear else token}", "Path=/", "HttpOnly", "SameSite=Strict"]
+    if secure:
+        parts.append("Secure")
+    parts.append("Max-Age=0" if clear else f"Max-Age={7 * 24 * 3600}")
+    return "; ".join(parts)

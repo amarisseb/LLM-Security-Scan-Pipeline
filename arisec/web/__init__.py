@@ -1,0 +1,1 @@
+"""Arisec web application."""

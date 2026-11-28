@@ -226,3 +226,11 @@ garak_runs/
 # Extra secret-file safety net
 *.key
 secrets.*
+
+# Arisec local data and outputs
+.arisec-data/
+*.partial
+arisec-traces.jsonl
+deskmate-traces.jsonl
+__pycache__/
+.arisec-lab/

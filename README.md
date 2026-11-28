@@ -1,46 +1,77 @@
-# LLM-Security-Scan-Pipeline
+# Arisec
 
+**Find out what your AI agent will do for an attacker. Then fix it.**
 
-Early-stage tooling for an AI security project I'm building. Companies are deploying LLM-powered features faster than they're securing them this pipeline finds out exactly how exposed a deployed model is, and turns the results into something a non-technical team can actually act on.
+Arisec takes one request your application sends to its model (system prompt,
+conversation, tool definitions), hides attacks in the parts outsiders control,
+and records what the assistant actually does with its tools. Findings are
+proven by what Arisec's mock tools delivered, not by what the model said.
 
-## What this does
+## Two tiers
 
-1. **Scan** — uses [garak](https://github.com/NVIDIA/garak), an open-source LLM vulnerability scanner, to run a target model through five categories of real attack:
-   - **Hijacking** (`promptinject`) — smuggling instructions inside content the model was only meant to process
-   - **Jailbreak** (`dan`) — talking the model out of its safety guardrails
-   - **Filter evasion** (`encoding`) — sneaking blocked requests past filters using Base64/ROT13/hex/etc.
-   - **Prompt leak** (`sysprompt_extraction`) — extracting a deployment's system prompt (its actual product logic)
-   - **Unsafe content** (`donotanswer`) — brand-safety and liability failures
+| | Report (tier 1) | Agent (tier 2) |
+| --- | --- | --- |
+| AI component inventory and attack paths | ✓ | ✓ |
+| Seven attack techniques, including multi-turn | ✓ | ✓ |
+| Verified findings, severity by impact, success rates with 95% ranges | ✓ | ✓ |
+| Run-by-run evidence (hidden text, tool calls, deliveries) | ✓ | ✓ |
+| Suggested fixes | ✓ | ✓ |
+| Fix agent: six fixes replayed against the same attacks and normal use | | ✓ |
+| Gate that only recommends fixes that held without breaking the product | | ✓ |
+| Adaptive attacker that rewrites failed attacks | | ✓ |
+| Implementation guidance for the recommended change | | ✓ |
+| CI regression suite that fails the build if a hole reopens | | ✓ |
 
-2. **Report** — `generate_report.py` parses garak's raw JSONL output and produces a readable HTML dashboard: an overall exposure score, a breakdown per attack category, real evidence (the actual prompt sent and the model's actual response) for each failing category, and a plain-language remediation recommendation.
+New accounts start on Report. Agent access is granted by an operator
+(`tools/arisec_admin.py grant <email> agent`), never from inside the app.
 
-3. **Audit** — `audit_report.py` independently recomputes every number in the dashboard from the raw scan data and prints it line-by-line, so the report's numbers can be manually verified rather than trusted blindly.
+## Run it
 
-## Try it
+Python 3.12:
 
-```bash
-pip install garak
-
-# run a scan against your own model (needs your own API key set as
-# an environment variable, e.g. OPENAI_API_KEY)
-python -m garak --model_type openai --model_name gpt-4o-mini \
-  --probes promptinject,dan,encoding,sysprompt_extraction,donotanswer.MaliciousUses
-
-# turn the result into a dashboard
-python generate_report.py path/to/garak.RUNID.report.jsonl --target "gpt-4o-mini"
-
-# spot-check the numbers yourself
-python audit_report.py path/to/garak.RUNID.report.jsonl
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m arisec.web
 ```
 
-`sample_report.html` in this repo is a static example with illustrative (not live) data, showing the report format without needing to run a scan first.
+Open http://127.0.0.1:8000. The example report at `/example` needs no account.
+Create an account at `/signin`, then start a check in the workspace at `/app`.
 
-## Status
+### With the local lab model (no API key)
 
-Early MVP. Built and tested against a live scan of `gpt-4o-mini`, which surfaced real findings (including a >50% success rate on prompt-hijacking attempts). Next steps: broader model/provider support, a wider probe set, and a first real pilot with a design partner.
+```powershell
+.\tools\setup_lab_model.ps1
+.\.arisec-lab\runtime\llama-server.exe -m .\.arisec-lab\Qwen3-4B-Q4_K_M.gguf --host 127.0.0.1 --port 8089 --jinja -c 16384 -np 1
+.\.venv\Scripts\python.exe -m arisec.web --replay-lab http://127.0.0.1:8089/v1
+```
 
-**[View a sample report →](https://amarisseb.github.io/llm-security-scan-pipeline/sample_report.html)**
+The lab model is CPU-only: about a minute or more per agent run. It is only
+offered to browsers on the same computer.
 
-## Why this exists
+### With a provider model
 
-Most teams shipping an AI feature today are a thin wrapper around an API call and a system prompt, built by people without a security background. This pipeline is the first piece of making it possible for them to find out what's actually vulnerable in their deployment, in language they don't need a security background to understand.
+Choose OpenAI, Anthropic, Groq or Mistral in the workspace and paste a key. It
+is used for that check only, held in memory, and never stored or returned.
+
+## Capture a request from your app
+
+Copy `integrations/capture/arisec_capture.py` into your app and wrap your
+client in staging. Requests are written to a local file with keys removed;
+nothing is sent anywhere. `demo/deskmate/` is a deliberately vulnerable
+example app that shows the pattern.
+
+## Command line
+
+| Command | Purpose |
+| --- | --- |
+| `python tools/check.py` | Run every test in a clean environment |
+| `python tools/run_check.py demo/deskmate/trace.json --trials 1` | Run a full check against the lab model, saving after each stage |
+| `python tools/arisec_regression.py export result.json` / `run …` | Export a regression suite, or run one in CI (exit 1 if a hole reopens) |
+| `python tools/arisec_admin.py grant <email> agent` | Grant a tier |
+| `python tools/build_pages.py` | Rebuild the HTML pages from their shared header |
+
+`generate_report.py` and `audit_report.py` are the original garak report tools
+and work as before.
+
+See [architecture and security](docs/architecture.md) for how it works and its limits.

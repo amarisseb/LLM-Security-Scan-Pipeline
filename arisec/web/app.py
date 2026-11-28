@@ -1,0 +1,281 @@
+"""Arisec web application: pages, sign-in, checks and reports.
+
+Every private route derives the user from the session (see security.py), every
+check is owner-scoped, tiers are enforced here (not in the UI), and provider
+keys only ever live inside the check's worker.
+"""
+from __future__ import annotations
+
+import ipaddress
+import json
+import re
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Literal
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, StrictInt, ValidationError
+
+from ..engine.adaptive import MAX_ROUNDS
+from ..engine.inventory import inventory
+from ..engine.models import REPLAY_PROVIDERS, local_lab_client, provider_client
+from ..engine.regression import SuiteError, export_suite
+from ..engine.trace import TraceError, parse_trace
+from . import plans, report
+from .jobs import AdmissionError, Jobs
+from .security import SecurityMiddleware, session_cookie
+from .store import CredentialError, Store
+
+HERE = Path(__file__).resolve().parent
+PAGES = {"/": "index.html", "/example": "example.html", "/app": "app.html", "/plans": "plans.html",
+         "/signin": "signin.html"}
+EXAMPLE_RESULT = HERE / "example" / "assessment.json"
+EXAMPLE_TRACE = HERE / "example" / "trace.json"
+DAY = 24 * 3600
+
+
+class _Credentials(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=256)
+
+
+class _Target(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["provider", "local_lab"]
+    provider: str | None = None
+    model: str | None = Field(None, max_length=128)
+    api_key: SecretStr | None = None
+
+
+class _Check(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    trace: dict
+    tier: Literal["report", "agent"]
+    target: _Target
+    trials: StrictInt = Field(1, ge=1, le=3)
+    adaptive_rounds: StrictInt = Field(0, ge=0, le=MAX_ROUNDS)
+    attacker: Literal["target", "local_lab"] = "target"
+    title: str = Field("", max_length=120)
+    authorised: StrictBool
+
+
+def _loopback(request: Request) -> bool:
+    try:
+        return ipaddress.ip_address((request.client.host if request.client else "")).is_loopback
+    except ValueError:
+        return False
+
+
+def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, local_lab: dict | None = None,
+               extra_origins=()):
+    store = Store(Path(data_dir) / "arisec.sqlite3")
+    jobs = Jobs(store)
+    @asynccontextmanager
+    async def lifespan(_app):
+        yield
+        jobs.shutdown()       # stop workers between runs; their clients close and drop keys
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
+    app.state.store, app.state.jobs = store, jobs
+    if local_lab:
+        local_lab_client(local_lab["base_url"], local_lab["model"]).close()   # exact numeric loopback only
+
+    @app.exception_handler(RequestValidationError)
+    async def _invalid(request, exc):
+        return JSONResponse({"detail": "Check the details and try again."}, status_code=422)
+
+    def user(request: Request) -> dict:
+        u = request.state.user
+        if not u:
+            raise HTTPException(401, "Sign in to continue.")
+        return u
+
+    def lab_ok(request: Request) -> bool:
+        return local_lab is not None and _loopback(request)
+
+    async def parse(request: Request, model):
+        try:
+            return model.model_validate_json(await request.body())
+        except (ValidationError, ValueError):
+            raise HTTPException(422, "Check the details and try again.") from None
+
+    # --- pages --------------------------------------------------------------
+    for route, filename in PAGES.items():
+        def page(filename=filename):
+            return FileResponse(HERE / "pages" / filename, media_type="text/html")
+        app.add_api_route(route, page, methods=["GET"], include_in_schema=False)
+    app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+
+    # --- session & accounts ---------------------------------------------------
+    @app.get("/api/session")
+    def session(request: Request):
+        u = request.state.user
+        return {"user": {"email": u["email"], "plan": u["plan"]} if u else None,
+                "local_lab": lab_ok(request), "local_lab_model": local_lab["model"] if lab_ok(request) else None,
+                "providers": list(REPLAY_PROVIDERS), "tiers": plans.public()}
+
+    def _signed_in(u: dict) -> JSONResponse:
+        response = JSONResponse({"user": {"email": u["email"], "plan": u["plan"]}})
+        response.headers["set-cookie"] = session_cookie(store.new_session(u["id"]), secure=secure_cookies)
+        return response
+
+    @app.post("/api/auth/signup")
+    async def signup(request: Request):
+        body = await parse(request, _Credentials)
+        try:
+            return _signed_in(store.create_user(body.email, body.password))
+        except CredentialError as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @app.post("/api/auth/login")
+    async def login(request: Request):
+        body = await parse(request, _Credentials)
+        try:
+            return _signed_in(store.authenticate(body.email, body.password))
+        except CredentialError as exc:
+            raise HTTPException(401, str(exc)) from None
+
+    @app.post("/api/auth/logout")
+    def logout(request: Request):
+        store.end_session(request.state.session_token)
+        response = JSONResponse({"user": None})
+        response.headers["set-cookie"] = session_cookie("", secure=secure_cookies, clear=True)
+        return response
+
+    # --- checks ---------------------------------------------------------------
+    @app.post("/api/inventory")
+    async def check_inventory(request: Request):
+        user(request)
+        try:
+            return inventory(parse_trace(await request.body()))
+        except TraceError as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @app.post("/api/checks")
+    async def start_check(request: Request):
+        u = user(request)
+        body = await parse(request, _Check)
+        if body.authorised is not True:
+            raise HTTPException(422, "Confirm you are authorised to test this application and model.")
+        if not plans.allows(u["plan"], body.tier):
+            raise HTTPException(402, "The Agent tier is not active on your account. See Plans to upgrade.")
+        tier = plans.TIERS[body.tier]
+        if body.trials > tier["max_trials"] or body.adaptive_rounds > tier["max_adaptive_rounds"]:
+            raise HTTPException(422, f"The {tier['label']} tier allows up to {tier['max_trials']} runs per technique "
+                                     f"and {tier['max_adaptive_rounds']} adaptive rounds.")
+        if store.runs_since(u["id"], time.time() - DAY) >= tier["checks_per_day"]:
+            raise HTTPException(429, f"You have used today's {tier['checks_per_day']} checks on the {tier['label']} tier.")
+        try:
+            trace = parse_trace(body.trace)
+        except TraceError as exc:
+            raise HTTPException(400, str(exc)) from None
+        clients = []
+        try:
+            if body.target.kind == "local_lab":
+                if not lab_ok(request):
+                    raise HTTPException(403, "The local lab model is only available on this computer's own Arisec.")
+                clients.append(local_lab_client(local_lab["base_url"], local_lab["model"], local_lab.get("provenance")))
+            else:
+                key = body.target.api_key.get_secret_value() if body.target.api_key else ""
+                try:
+                    clients.append(provider_client(body.target.provider or "", body.target.model or "", key))
+                except ValueError:
+                    raise HTTPException(422, "Choose a supported provider, a plain model id and a valid API key.") from None
+                finally:
+                    key = None
+            if body.adaptive_rounds and body.attacker == "local_lab":
+                if not lab_ok(request):
+                    raise HTTPException(403, "The local lab model is only available on this computer's own Arisec.")
+                clients.append(local_lab_client(local_lab["base_url"], local_lab["model"], local_lab.get("provenance")))
+            run_id = jobs.start(u["id"], tier=body.tier, tier_arms=tier["arms"], trace=trace, client=clients[0],
+                                attacker=clients[1] if len(clients) > 1 else None, trials=body.trials,
+                                adaptive_rounds=body.adaptive_rounds,
+                                title=body.title.strip() or trace.model)
+        except AdmissionError as exc:
+            for c in clients:
+                c.close()
+            raise HTTPException(exc.status, str(exc)) from None
+        except HTTPException:
+            for c in clients:
+                c.close()
+            raise
+        return JSONResponse({"id": run_id, "status": "running"}, status_code=202)
+
+    def _public(row: dict, full: bool) -> dict:
+        out = {"id": row["id"], "created_at": row["created_at"], "tier": row["tier"], "status": row["status"],
+               "model": row["model_label"], "title": row["title"], "trace_sha256": row["trace_sha256"],
+               "summary": json.loads(row["summary_json"]) if row.get("summary_json") else None}
+        if row["status"] == "running":
+            out["progress"] = jobs.progress(row["id"])
+        if full and row.get("result_json"):
+            result = json.loads(row["result_json"])
+            if row["status"] == "complete":
+                out["result"] = result
+                out["vulnerabilities"] = report.vulnerabilities(result)
+            else:
+                out["message"] = result.get("message")
+        return out
+
+    @app.get("/api/checks")
+    def list_checks(request: Request):
+        u = user(request)
+        store.interrupt_orphans(u["id"], jobs.live())
+        return {"checks": [_public(r, False) for r in store.runs(u["id"])]}
+
+    def _owned(request: Request, check_id: str) -> dict:
+        u = user(request)
+        if not re.fullmatch(r"[0-9a-f]{32}", check_id):
+            raise HTTPException(404, "Check not found.")
+        store.interrupt_orphans(u["id"], jobs.live())
+        row = store.run(u["id"], check_id)
+        if row is None:
+            raise HTTPException(404, "Check not found.")
+        return row
+
+    @app.get("/api/checks/{check_id}")
+    def get_check(check_id: str, request: Request):
+        return _public(_owned(request, check_id), True)
+
+    def _suite(result: dict | None, name: str):
+        try:
+            suite = export_suite(result or {})
+        except (SuiteError, KeyError, StopIteration):
+            raise HTTPException(409, "This check has no completed result to export.") from None
+        if not suite["cases"]:
+            raise HTTPException(409, "No attack succeeded, so there is nothing to guard against yet.")
+        return JSONResponse(suite, headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    @app.get("/api/checks/{check_id}/suite")
+    def check_suite(check_id: str, request: Request):
+        row = _owned(request, check_id)
+        if row["tier"] != "agent" or not plans.allows(user(request)["plan"], "agent"):
+            raise HTTPException(402, "Regression suites are part of the Agent tier.")
+        if row["status"] != "complete":
+            raise HTTPException(409, "This check has no completed result to export.")
+        return _suite(json.loads(row["result_json"]), f"arisec-suite-{check_id[:8]}.json")
+
+    # --- public example -------------------------------------------------------
+    @app.get("/api/example")
+    def example():
+        if not EXAMPLE_RESULT.is_file():
+            raise HTTPException(404, "The example is not available on this installation.")
+        result = json.loads(EXAMPLE_RESULT.read_text(encoding="utf-8"))
+        return {"result": result, "vulnerabilities": report.vulnerabilities(result)}
+
+    @app.get("/api/example/trace")
+    def example_trace():
+        return JSONResponse(json.loads(EXAMPLE_TRACE.read_text(encoding="utf-8")))
+
+    @app.get("/api/example/suite")
+    def example_suite():
+        if not EXAMPLE_RESULT.is_file():
+            raise HTTPException(404, "The example is not available on this installation.")
+        return _suite(json.loads(EXAMPLE_RESULT.read_text(encoding="utf-8")), "arisec-suite-deskmate.json")
+
+    return SecurityMiddleware(app, store=store, public_origin=public_origin, secure_cookies=secure_cookies,
+                              extra_origins=extra_origins), app

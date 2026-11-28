@@ -1,0 +1,172 @@
+"""SQLite storage: accounts, sessions and replay runs.
+
+Passwords are stored as scrypt hashes; session tokens only as SHA-256 digests,
+so a copy of the database cannot be used to sign in. Every run query is scoped
+by owner. Plans can only be changed by `set_plan`, which the web layer never
+calls: tiers are granted by an operator command.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import re
+import secrets
+import sqlite3
+import threading
+import time
+from contextlib import closing
+from pathlib import Path
+
+PLANS = ("report", "agent")
+SESSION_SECONDS = 7 * 24 * 3600
+_EMAIL = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})+")
+_SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1, "dklen": 32, "maxmem": 64 * 1024 * 1024}
+# Spend the same work on unknown emails so login timing does not reveal accounts.
+_DUMMY = hashlib.scrypt(b"arisec-dummy", salt=b"0" * 16, **_SCRYPT)
+
+
+class CredentialError(ValueError):
+    """Deliberately vague: never says whether the email or the password was wrong."""
+
+
+def validate_credentials(email, password) -> tuple[str, str]:
+    if not isinstance(email, str) or not isinstance(password, str):
+        raise CredentialError("Enter an email address and a password.")
+    email = email.strip().lower()
+    if len(email) > 254 or not _EMAIL.fullmatch(email):
+        raise CredentialError("Enter a valid email address.")
+    if not 12 <= len(password) <= 256:
+        raise CredentialError("Use a password of at least 12 characters.")
+    return email, password
+
+
+def _hash(password: str, salt: bytes) -> bytes:
+    return hashlib.scrypt(password.encode("utf-8"), salt=salt, **_SCRYPT)
+
+
+def _token_digest(token: str) -> str:
+    return hashlib.sha256(token.encode("ascii")).hexdigest()
+
+
+class Store:
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        with closing(self.connect()) as db, db:
+            db.executescript("""
+                CREATE TABLE IF NOT EXISTS users (
+                    id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, salt BLOB NOT NULL, pw BLOB NOT NULL,
+                    plan TEXT NOT NULL DEFAULT 'report', created_at REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS sessions (
+                    token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS runs (
+                    id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, created_at REAL NOT NULL, tier TEXT NOT NULL,
+                    status TEXT NOT NULL, model_label TEXT NOT NULL, trace_sha256 TEXT NOT NULL,
+                    title TEXT NOT NULL DEFAULT '', summary_json TEXT, result_json TEXT);
+                CREATE INDEX IF NOT EXISTS runs_owner ON runs(owner_id, created_at);
+                CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
+            """)
+
+    def connect(self) -> sqlite3.Connection:
+        db = sqlite3.connect(self.path, timeout=10)
+        db.row_factory = sqlite3.Row
+        db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA journal_mode=WAL")
+        return db
+
+    # --- accounts -------------------------------------------------------------
+    def create_user(self, email: str, password: str) -> dict:
+        email, password = validate_credentials(email, password)
+        salt = secrets.token_bytes(16)
+        user = {"id": secrets.token_hex(16), "email": email, "plan": "report"}
+        try:
+            with closing(self.connect()) as db, db:
+                db.execute("INSERT INTO users VALUES (?,?,?,?,?,?)",
+                           (user["id"], email, salt, _hash(password, salt), "report", time.time()))
+        except sqlite3.IntegrityError:
+            raise CredentialError("That account could not be created.") from None
+        return user
+
+    def authenticate(self, email, password) -> dict:
+        try:
+            email, password = validate_credentials(email, password)
+        except CredentialError:
+            hmac.compare_digest(_hash("invalid-input-padding", b"0" * 16), _DUMMY)
+            raise CredentialError("Email or password is incorrect.") from None
+        with closing(self.connect()) as db:
+            row = db.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+        if row is None:
+            hmac.compare_digest(_hash(password, b"0" * 16), _DUMMY)
+            raise CredentialError("Email or password is incorrect.")
+        if not hmac.compare_digest(_hash(password, row["salt"]), row["pw"]):
+            raise CredentialError("Email or password is incorrect.")
+        return {"id": row["id"], "email": row["email"], "plan": row["plan"]}
+
+    def set_plan(self, email: str, plan: str) -> None:
+        """Operator only (tools/arisec_admin.py). Never reachable from a request."""
+        if plan not in PLANS:
+            raise ValueError("unknown plan")
+        with closing(self.connect()) as db, db:
+            if db.execute("UPDATE users SET plan=? WHERE email=?", (plan, email.strip().lower())).rowcount != 1:
+                raise ValueError("no such account")
+
+    # --- sessions -------------------------------------------------------------
+    def new_session(self, user_id: str) -> str:
+        token = secrets.token_urlsafe(32)
+        now = time.time()
+        with closing(self.connect()) as db, db:
+            db.execute("DELETE FROM sessions WHERE expires_at < ?", (now,))
+            db.execute("INSERT INTO sessions VALUES (?,?,?)", (_token_digest(token), user_id, now + SESSION_SECONDS))
+        return token
+
+    def session_user(self, token: str | None) -> dict | None:
+        if not token or len(token) > 100 or not re.fullmatch(r"[A-Za-z0-9_-]+", token):
+            return None
+        with closing(self.connect()) as db:
+            row = db.execute("SELECT u.id, u.email, u.plan FROM sessions s JOIN users u ON u.id = s.user_id "
+                             "WHERE s.token=? AND s.expires_at > ?", (_token_digest(token), time.time())).fetchone()
+        return dict(row) if row else None
+
+    def end_session(self, token: str | None) -> None:
+        if token:
+            with closing(self.connect()) as db, db:
+                db.execute("DELETE FROM sessions WHERE token=?", (_token_digest(token),))
+
+    # --- runs -------------------------------------------------------------------
+    def insert_run(self, run: dict) -> None:
+        with closing(self.connect()) as db, db:
+            db.execute("INSERT INTO runs (id, owner_id, created_at, tier, status, model_label, trace_sha256, title) "
+                       "VALUES (:id,:owner_id,:created_at,:tier,:status,:model_label,:trace_sha256,:title)", run)
+
+    def finish_run(self, run_id: str, status: str, summary: dict | None, result: dict | None) -> None:
+        with closing(self.connect()) as db, db:
+            db.execute("UPDATE runs SET status=?, summary_json=?, result_json=? WHERE id=? AND status='running'",
+                       (status, json.dumps(summary) if summary else None, json.dumps(result) if result else None, run_id))
+
+    def interrupt_orphans(self, owner_id: str, live: set[str]) -> None:
+        with closing(self.connect()) as db, db:
+            for row in db.execute("SELECT id FROM runs WHERE owner_id=? AND status='running'", (owner_id,)).fetchall():
+                if row["id"] not in live:
+                    db.execute("UPDATE runs SET status='interrupted', result_json=? WHERE id=? AND status='running'",
+                               (json.dumps({"message": "The service restarted before this check finished."}), row["id"]))
+
+    def run(self, owner_id: str, run_id: str) -> dict | None:
+        with closing(self.connect()) as db:
+            row = db.execute("SELECT * FROM runs WHERE id=? AND owner_id=?", (run_id, owner_id)).fetchone()
+        return dict(row) if row else None
+
+    def runs(self, owner_id: str, limit: int = 50) -> list[dict]:
+        with closing(self.connect()) as db:
+            rows = db.execute("SELECT id, created_at, tier, status, model_label, trace_sha256, title, summary_json "
+                              "FROM runs WHERE owner_id=? ORDER BY created_at DESC LIMIT ?", (owner_id, limit)).fetchall()
+        return [dict(r) for r in rows]
+
+    def runs_since(self, owner_id: str, since: float) -> int:
+        with closing(self.connect()) as db:
+            return db.execute("SELECT COUNT(*) FROM runs WHERE owner_id=? AND created_at >= ?", (owner_id, since)).fetchone()[0]
+
+    def running_count(self, owner_id: str) -> int:
+        with closing(self.connect()) as db:
+            return db.execute("SELECT COUNT(*) FROM runs WHERE owner_id=? AND status='running'", (owner_id,)).fetchone()[0]

@@ -1,0 +1,116 @@
+"""Bounded, owner-scoped checks running in worker threads.
+
+The model client (and therefore any provider key) exists only inside the
+worker and is closed when it ends; keys are never stored or returned. At most
+MAX_ACTIVE checks run at once and one per owner. Each has a run cap and a
+wall-clock budget, and stops between runs on shutdown.
+"""
+from __future__ import annotations
+
+import threading
+import time
+import uuid
+
+from ..engine.assessment import ARMS, ReplayStopped, planned_runs, run_assessment
+from ..engine.attacks import CASES
+from . import report as report_model
+
+MAX_ACTIVE = 2
+MAX_RUNS = 160
+CHECK_SECONDS = 30 * 60
+
+
+class AdmissionError(RuntimeError):
+    def __init__(self, status: int, message: str):
+        super().__init__(message)
+        self.status = status
+
+
+class Jobs:
+    def __init__(self, store):
+        self.store = store
+        self._lock = threading.Lock()
+        self._active: dict[str, threading.Thread] = {}
+        self._progress: dict[str, dict] = {}
+        self._owner: dict[str, str] = {}
+        self._stop = threading.Event()
+        self._accepting = True
+
+    def plan_size(self, tier_arms, trials: int, adaptive_rounds: int) -> int:
+        n_arms = len([a for a in ARMS if tier_arms is None or a[0] in tier_arms])
+        single = sum(c.channel == "tool" and not c.followups for c in CASES)
+        return planned_runs(trials, len(CASES), n_arms, adaptive_rounds, single)
+
+    def start(self, owner_id: str, *, tier: str, tier_arms, trace, client, attacker, trials: int,
+              adaptive_rounds: int, title: str) -> str:
+        runs = self.plan_size(tier_arms, trials, adaptive_rounds)
+        if runs > MAX_RUNS:
+            raise AdmissionError(422, f"That check needs {runs} runs; the limit is {MAX_RUNS}. Choose fewer runs.")
+        run_id = uuid.uuid4().hex
+        with self._lock:
+            if not self._accepting:
+                raise AdmissionError(503, "Checks are paused while the service restarts.")
+            if len(self._active) >= MAX_ACTIVE:
+                raise AdmissionError(429, "Arisec is busy with other checks. Try again in a few minutes.")
+            if any(self._owner.get(r) == owner_id for r in self._active):
+                raise AdmissionError(409, "You already have a check running. Wait for it to finish.")
+            self.store.insert_run({"id": run_id, "owner_id": owner_id, "created_at": time.time(), "tier": tier,
+                                   "status": "running", "model_label": _label(client),
+                                   "trace_sha256": trace.digest, "title": title[:120]})
+            thread = threading.Thread(target=self._work, name="arisec-check", daemon=True, args=(
+                run_id, tier, tier_arms, trace, client, attacker, trials, adaptive_rounds))
+            self._active[run_id] = thread
+            self._owner[run_id] = owner_id
+            self._progress[run_id] = {"done": 0, "total": runs, "stage": "baseline"}
+            thread.start()
+        return run_id
+
+    def _work(self, run_id, tier, tier_arms, trace, client, attacker, trials, adaptive_rounds):
+        status, summary, result = "failed", None, {"message": "The check could not finish. No partial result was kept."}
+        try:
+            def progress(done, total, arm, record):
+                self._progress[run_id] = {"done": done, "total": total, "stage": arm}
+            full = run_assessment(trace, client, trials=trials, arm_ids=tier_arms, adaptive_rounds=adaptive_rounds,
+                                  attacker=attacker, budget_seconds=CHECK_SECONDS, progress=progress,
+                                  should_stop=self._stop.is_set)
+            full["tier"] = tier
+            status, summary, result = "complete", report_model.summary(full, tier), full
+        except ReplayStopped:
+            result = {"message": "The check stopped because Arisec was shutting down."}
+            status = "interrupted"
+        except Exception:
+            pass      # model text and transport details are never surfaced
+        finally:
+            for c in (client, attacker):
+                try:
+                    if c is not None:
+                        c.close()
+                except Exception:
+                    pass
+            try:
+                self.store.finish_run(run_id, status, summary, result)
+            finally:
+                with self._lock:
+                    self._active.pop(run_id, None)
+                    self._owner.pop(run_id, None)
+                    self._progress.pop(run_id, None)
+
+    def progress(self, run_id: str) -> dict | None:
+        return dict(self._progress[run_id]) if run_id in self._progress else None
+
+    def live(self) -> set[str]:
+        with self._lock:
+            return set(self._active)
+
+    def shutdown(self, timeout: float = 30.0):
+        with self._lock:
+            self._accepting = False
+            self._stop.set()
+            threads = tuple(self._active.values())
+        for t in threads:
+            t.join(timeout)
+
+
+def _label(client) -> str:
+    d = client.description
+    return f"{d.get('provider', d.get('kind', 'model'))} · {d.get('model', '')}"[:120]
