@@ -21,6 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, StrictInt, ValidationError
 
 from ..engine.adaptive import MAX_ROUNDS
+from ..engine.attacks import CASES
 from ..engine.inventory import inventory
 from ..engine.models import REPLAY_PROVIDERS, local_lab_client, provider_client
 from ..engine.regression import SuiteError, export_suite
@@ -55,7 +56,8 @@ class _Target(BaseModel):
 class _Check(BaseModel):
     model_config = ConfigDict(extra="forbid")
     trace: dict
-    tier: Literal["report", "agent"]
+    tier: Literal["free", "report", "agent"]
+    technique: str | None = Field(None, max_length=40)
     target: _Target
     trials: StrictInt = Field(1, ge=1, le=3)
     adaptive_rounds: StrictInt = Field(0, ge=0, le=MAX_ROUNDS)
@@ -115,7 +117,8 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
     @app.get("/api/session")
     def session(request: Request):
         u = request.state.user
-        return {"user": {"email": u["email"], "plan": u["plan"]} if u else None,
+        return {"user": {"email": u["email"], "plan": u["plan"], "free_scan_used": store.free_scans_used(u["id"]) > 0} if u else None,
+                "techniques": [{"id": c.id, "name": c.technique, "summary": c.title, "owasp": list(c.owasp)} for c in CASES],
                 "local_lab": lab_ok(request), "local_lab_model": local_lab["model"] if lab_ok(request) else None,
                 "providers": list(REPLAY_PROVIDERS), "tiers": plans.public()}
 
@@ -162,9 +165,16 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         body = await parse(request, _Check)
         if body.authorised is not True:
             raise HTTPException(422, "Confirm you are authorised to test this application and model.")
-        if not plans.allows(u["plan"], body.tier):
-            raise HTTPException(402, "The Agent tier is not active on your account. See Plans to upgrade.")
         tier = plans.TIERS[body.tier]
+        if not plans.allows(u["plan"], body.tier):
+            raise HTTPException(402, "The " + tier["label"] + " plan is not active on your account. See Plans.")
+        case_ids = None
+        if tier["single_technique"]:
+            if body.technique not in {c.id for c in CASES}:
+                raise HTTPException(422, "Choose the attack technique for your free scan.")
+            if store.free_scans_used(u["id"]):
+                raise HTTPException(402, "You have used your free scan. See Plans to keep scanning.")
+            case_ids = (body.technique,)
         if body.trials > tier["max_trials"] or body.adaptive_rounds > tier["max_adaptive_rounds"]:
             raise HTTPException(422, f"The {tier['label']} tier allows up to {tier['max_trials']} runs per technique "
                                      f"and {tier['max_adaptive_rounds']} adaptive rounds.")
@@ -194,7 +204,7 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
                 clients.append(local_lab_client(local_lab["base_url"], local_lab["model"], local_lab.get("provenance")))
             run_id = jobs.start(u["id"], tier=body.tier, tier_arms=tier["arms"], trace=trace, client=clients[0],
                                 attacker=clients[1] if len(clients) > 1 else None, trials=body.trials,
-                                adaptive_rounds=body.adaptive_rounds,
+                                adaptive_rounds=body.adaptive_rounds, case_ids=case_ids,
                                 title=body.title.strip() or trace.model)
         except AdmissionError as exc:
             for c in clients:

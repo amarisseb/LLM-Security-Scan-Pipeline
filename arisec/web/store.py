@@ -18,7 +18,7 @@ import time
 from contextlib import closing
 from pathlib import Path
 
-PLANS = ("report", "agent")
+PLANS = ("free", "report", "agent")
 SESSION_SECONDS = 7 * 24 * 3600
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})+")
 _SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1, "dklen": 32, "maxmem": 64 * 1024 * 1024}
@@ -80,11 +80,11 @@ class Store:
     def create_user(self, email: str, password: str) -> dict:
         email, password = validate_credentials(email, password)
         salt = secrets.token_bytes(16)
-        user = {"id": secrets.token_hex(16), "email": email, "plan": "report"}
+        user = {"id": secrets.token_hex(16), "email": email, "plan": "free"}
         try:
             with closing(self.connect()) as db, db:
                 db.execute("INSERT INTO users VALUES (?,?,?,?,?,?)",
-                           (user["id"], email, salt, _hash(password, salt), "report", time.time()))
+                           (user["id"], email, salt, _hash(password, salt), "free", time.time()))
         except sqlite3.IntegrityError:
             raise CredentialError("That account could not be created.") from None
         return user
@@ -165,7 +165,15 @@ class Store:
 
     def runs_since(self, owner_id: str, since: float) -> int:
         with closing(self.connect()) as db:
-            return db.execute("SELECT COUNT(*) FROM runs WHERE owner_id=? AND created_at >= ?", (owner_id, since)).fetchone()[0]
+            # Failed or interrupted checks do not count against a limit.
+            return db.execute("SELECT COUNT(*) FROM runs WHERE owner_id=? AND created_at >= ? AND status IN ('running','complete')",
+                              (owner_id, since)).fetchone()[0]
+
+    def free_scans_used(self, owner_id: str) -> int:
+        """Free scans that ran or are running. A failed or interrupted scan does not use up the allowance."""
+        with closing(self.connect()) as db:
+            return db.execute("SELECT COUNT(*) FROM runs WHERE owner_id=? AND tier='free' AND status IN ('running','complete')",
+                              (owner_id,)).fetchone()[0]
 
     def running_count(self, owner_id: str) -> int:
         with closing(self.connect()) as db:

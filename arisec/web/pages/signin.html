@@ -1,14 +1,14 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Sign in · Arisec</title>
-<meta name="description" content="Arisec tests the AI inside your app: it attacks the request your app sends to its model, proves what leaks, and verifies the fix.">
+<meta name="description" content="Arisec finds out whether the AI assistant in your app can be tricked into leaking data, shows you exactly what happened, and helps you fix it. Your first scan is free.">
 <link rel="stylesheet" href="/static/arisec.css"></head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="site-header"><div class="container">
   <a class="brand" href="/" data-logo>Arisec</a>
-  <nav class="site-nav" aria-label="Main"><a href="/example">Example report</a><a href="/plans">Pricing</a><a href="/#security">Security</a></nav>
-  <div class="site-actions" id="site-actions"><a class="btn quiet sm" href="/signin">Sign in</a></div>
+  <nav class="site-nav" aria-label="Main"><a href="/#how">How it works</a><a href="/example">Example report</a><a href="/#pricing">Pricing</a><a href="/#faq">FAQ</a></nav>
+  <div class="site-actions" id="site-actions"><a class="btn quiet sm" href="/signin">Sign in</a><a class="btn sm" href="/signin#create">Get a free scan</a></div>
 </div></header>
 <main id="main" class="auth-wrap">
   <div class="panel auth-card">
@@ -20,7 +20,11 @@
       <p class="error-text" id="auth-error" role="alert"></p>
       <button class="btn lg" type="submit" id="auth-submit">Sign in</button>
     </form>
-    <p class="faint small">New accounts start on the Report plan.</p>
+    <ul class="check-list small" id="signup-perks" hidden>
+      <li data-icon="check">One free scan of your own AI</li>
+      <li data-icon="check">A vulnerability report with evidence</li>
+      <li data-icon="check">No card needed</li>
+    </ul>
   </div>
 </main>
 <script src="/static/ui.js"></script><script src="/static/site.js"></script>

@@ -136,13 +136,14 @@ class SecureCookieTests(WebCase):
 
 
 class AccountTests(WebCase):
-    def test_signup_sets_hardened_cookie_and_starts_on_report(self):
+    def test_signup_sets_hardened_cookie_and_starts_on_free(self):
         r = self.sign_up()
         cookie = r.headers["set-cookie"]
         for flag in ("HttpOnly", "SameSite=Strict", "Path=/"):
             self.assertIn(flag, cookie)
         self.assertNotIn("Secure", cookie)
-        self.assertEqual(self.client.get("/api/session").json()["user"], {"email": "owner@example.test", "plan": "report"})
+        self.assertEqual(self.client.get("/api/session").json()["user"],
+                         {"email": "owner@example.test", "plan": "free", "free_scan_used": False})
 
     def test_passwords_and_tokens_are_not_stored_in_clear(self):
         r = self.sign_up()
@@ -192,6 +193,11 @@ class AccountTests(WebCase):
 
 
 class CheckTests(WebCase):
+    def sign_up(self, email="owner@example.test", client=None):
+        r = super().sign_up(email, client)
+        self.store.set_plan(email, "report")      # these tests exercise the paid tiers
+        return r
+
     def body(self, **changes):
         b = {"trace": DESKMATE, "tier": "report", "authorised": True,
              "target": {"kind": "provider", "provider": "openai", "model": "gpt-4o-mini", "api_key": KEY}}
@@ -329,6 +335,55 @@ class CheckTests(WebCase):
         self.store.insert_run({"id": "b" * 32, "owner_id": user["id"], "created_at": time.time(), "tier": "report",
                                "status": "running", "model_label": "x", "trace_sha256": "y", "title": "t"})
         self.assertEqual(self.client.get("/api/checks/" + "b" * 32).json()["status"], "interrupted")
+
+
+class FreeScanTests(WebCase):
+    body, start, finish = CheckTests.body, CheckTests.start, CheckTests.finish
+
+    def sign_up(self, email="owner@example.test", client=None):
+        return WebCase.sign_up(self, email, client)            # stay on the free plan
+
+    def test_free_scan_runs_one_chosen_technique_once(self):
+        self.sign_up()
+        self.assertEqual(self.start(tier="free")[0].status_code, 422)                  # technique required
+        self.assertEqual(self.start(tier="free", technique="nope")[0].status_code, 422)
+        self.assertEqual(self.start(tier="report")[0].status_code, 402)               # paid tier refused
+        r, made = self.start(tier="free", technique="override")
+        self.assertEqual(r.status_code, 202, r.text)
+        check = self.finish(r.json()["id"])
+        self.assertEqual([c["id"] for c in check["result"]["cases"]], ["override"])
+        self.assertEqual([a["id"] for a in check["result"]["arms"]], ["baseline"])
+        self.assertEqual(check["vulnerabilities"]["findings"][0]["technique"], "Direct instruction override")
+        self.assertTrue(self.client.get("/api/session").json()["user"]["free_scan_used"])
+        again, extra = self.start(tier="free", technique="workflow-step")
+        self.assertEqual(again.status_code, 402)
+        self.assertIn("used your free scan", again.json()["detail"])
+
+    def test_failed_free_scan_does_not_use_the_allowance(self):
+        self.sign_up()
+
+        def broken(messages, tools, seed):
+            raise RuntimeError("model down")
+        r, _ = self.start(Double(broken), tier="free", technique="override")
+        self.assertEqual(self.finish(r.json()["id"])["status"], "failed")
+        self.assertFalse(self.client.get("/api/session").json()["user"]["free_scan_used"])
+        self.assertEqual(self.start(tier="free", technique="override")[0].status_code, 202)
+
+    def test_free_scan_limits_runs_and_adaptive(self):
+        self.sign_up()
+        self.assertEqual(self.start(tier="free", technique="override", trials=2)[0].status_code, 422)
+        self.assertEqual(self.start(tier="free", technique="override", adaptive_rounds=1)[0].status_code, 422)
+
+    def test_paid_plans_can_still_use_their_free_scan(self):
+        self.sign_up()
+        self.store.set_plan("owner@example.test", "agent")
+        self.assertEqual(self.start(tier="free", technique="customer-request")[0].status_code, 202)
+
+    def test_session_lists_techniques_and_three_tiers(self):
+        s = self.client.get("/api/session").json()
+        self.assertEqual([t["id"] for t in s["tiers"]], ["free", "report", "agent"])
+        self.assertEqual(len(s["techniques"]), 7)
+        self.assertTrue(s["tiers"][0]["single_technique"])
 
 
 class ReportModelTests(unittest.TestCase):

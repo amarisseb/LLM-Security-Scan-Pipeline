@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Arisec</title>
-<meta name="description" content="Arisec tests the AI inside your app: it attacks the request your app sends to its model, proves what leaks, and verifies the fix.">
+<meta name="description" content="Arisec finds out whether the AI assistant in your app can be tricked into leaking data, shows you exactly what happened, and helps you fix it. Your first scan is free.">
 <link rel="stylesheet" href="/static/arisec.css"></head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -9,9 +9,9 @@
   <aside class="sidebar" id="sidebar" aria-label="Workspace">
     <a class="brand" href="/" data-logo>Arisec</a>
     <a class="nav-item" href="#/overview" data-route="overview" data-icon="overview">Overview</a>
+    <a class="nav-item" href="#/new" data-route="new" data-icon="plus">New scan</a>
     <a class="nav-item" href="#/findings" data-route="findings" data-icon="findings">Findings<span class="count" id="nav-open"></span></a>
-    <a class="nav-item" href="#/checks" data-route="checks" data-icon="checks">Checks</a>
-    <a class="nav-item" href="#/new" data-route="new" data-icon="plus">New check</a>
+    <a class="nav-item" href="#/checks" data-route="checks" data-icon="checks">Scans</a>
     <div class="nav-group">Account</div>
     <a class="nav-item" href="#/plan" data-route="plan" data-icon="plan">Plan</a>
     <a class="nav-item" href="/example" data-icon="file">Example report</a>
@@ -20,7 +20,7 @@
   <div class="main">
     <header class="topline">
       <div class="row"><button class="btn quiet sm menu-btn" id="menu" type="button" aria-label="Menu" aria-controls="sidebar" aria-expanded="false"></button><nav class="crumbs" id="crumbs" aria-label="Breadcrumb"></nav></div>
-      <a class="btn sm" href="#/new" data-icon="plus">New check</a>
+      <a class="btn sm" href="#/new" data-icon="plus">New scan</a>
     </header>
     <main class="page" id="view"></main>
   </div>

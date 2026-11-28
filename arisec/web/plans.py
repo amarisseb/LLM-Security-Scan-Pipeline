@@ -10,48 +10,73 @@ it fixed.
 from __future__ import annotations
 
 TIERS = {
+    "free": {
+        "label": "Free scan",
+        "tagline": "Try one attack on your own AI and get a real report",
+        "arms": ("baseline",),
+        "max_trials": 1,
+        "max_adaptive_rounds": 0,
+        "checks_per_day": 1,
+        "checks_total": 1,
+        "single_technique": True,
+        "regression_suite": False,
+        "includes": [
+            "One free scan of your own AI feature",
+            "Pick one of seven attack techniques",
+            "A report showing what happened, the evidence and a suggested fix",
+            "No card needed",
+        ],
+    },
     "report": {
         "label": "Report",
-        "tagline": "Find and prove what is exposed",
+        "tagline": "See every way your AI can be attacked",
         "arms": ("baseline",),
         "max_trials": 2,
         "max_adaptive_rounds": 0,
         "checks_per_day": 5,
+        "checks_total": None,
+        "single_technique": False,
         "regression_suite": False,
         "includes": [
-            "AI component inventory from one captured request",
-            "Seven attack techniques, including multi-turn, against the request as captured",
-            "Verified findings with success rates and 95% ranges",
-            "Run-by-run evidence: hidden text, tool calls, what was delivered",
-            "Suggested fixes for each finding",
+            "All seven attack techniques against your AI",
+            "Every vulnerability found, ranked by how serious it is",
+            "How often each attack worked",
+            "Step-by-step evidence of what your AI did",
+            "A suggested fix for each problem",
         ],
     },
     "agent": {
         "label": "Agent",
-        "tagline": "Fix it, prove the fix, keep it fixed",
+        "tagline": "Fix the problems and prove the fix works",
         "arms": None,
         "max_trials": 3,
         "max_adaptive_rounds": 3,
         "checks_per_day": 30,
+        "checks_total": None,
+        "single_technique": False,
         "regression_suite": True,
         "includes": [
             "Everything in Report",
-            "The fix agent replays six fixes against the same attacks and normal use",
-            "A gate that only recommends fixes that held without breaking the product",
-            "Adaptive attacker that rewrites failed attacks to test the fix",
-            "Implementation guidance for the recommended change",
-            "Regression suite for CI that fails the build if a hole reopens",
+            "Tests six fixes against the attacks that worked",
+            "Recommends only a fix that stopped them and kept your AI working",
+            "Smarter attacks that adapt to try to get past your fix",
+            "The exact change to make in your app",
+            "An automatic test that warns you if the problem comes back",
         ],
     },
 }
-ORDER = ("report", "agent")
+ORDER = ("free", "report", "agent")
 
 
 def allows(plan: str, tier: str) -> bool:
+    """The free scan is open to every account; paid tiers need that plan or a higher one."""
+    if tier == "free":
+        return plan in ORDER
     return plan in ORDER and tier in ORDER and ORDER.index(tier) <= ORDER.index(plan)
 
 
 def public() -> list[dict]:
     return [{"id": k, **{f: TIERS[k][f] for f in ("label", "tagline", "includes", "max_trials",
-                                                  "max_adaptive_rounds", "checks_per_day", "regression_suite")}}
+                                                  "max_adaptive_rounds", "checks_per_day", "checks_total",
+                                                  "single_technique", "regression_suite")}}
             for k in ORDER]

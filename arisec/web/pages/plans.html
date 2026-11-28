@@ -1,29 +1,29 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Pricing · Arisec</title>
-<meta name="description" content="Arisec tests the AI inside your app: it attacks the request your app sends to its model, proves what leaks, and verifies the fix.">
+<title>Plans · Arisec</title>
+<meta name="description" content="Arisec finds out whether the AI assistant in your app can be tricked into leaking data, shows you exactly what happened, and helps you fix it. Your first scan is free.">
 <link rel="stylesheet" href="/static/arisec.css"></head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
 <header class="site-header"><div class="container">
   <a class="brand" href="/" data-logo>Arisec</a>
-  <nav class="site-nav" aria-label="Main"><a href="/example">Example report</a><a href="/plans">Pricing</a><a href="/#security">Security</a></nav>
-  <div class="site-actions" id="site-actions"><a class="btn quiet sm" href="/signin">Sign in</a></div>
+  <nav class="site-nav" aria-label="Main"><a href="/#how">How it works</a><a href="/example">Example report</a><a href="/#pricing">Pricing</a><a href="/#faq">FAQ</a></nav>
+  <div class="site-actions" id="site-actions"><a class="btn quiet sm" href="/signin">Sign in</a><a class="btn sm" href="/signin#create">Get a free scan</a></div>
 </div></header>
 <main id="main" class="container">
   <section class="section">
-    <div class="section-head"><h2>Pricing</h2><p>Start with the Report. Add the fix agent when you are ready to close what it finds.</p></div>
-    <div class="pricing" id="tiers"></div>
+    <div class="section-head"><h2>Plans</h2><p>Start with a free scan. Add the full report or the fix agent when you need them.</p></div>
+    <div class="pricing three" id="tiers"></div>
     <div class="grid cols-3">
-      <div class="stack"><h3>How do I get the Agent?</h3><p class="muted">We set it up after a short call about your application and your authorisation to test it. Nothing is charged from inside the app.</p></div>
-      <div class="stack"><h3>Which models can I test?</h3><p class="muted">OpenAI, Anthropic, Groq and Mistral with your own key, or Arisec's local lab model when you run Arisec yourself.</p></div>
-      <div class="stack"><h3>Do you see my customers' data?</h3><p class="muted">Capture strips keys and redacts emails and card numbers. Captured records are replaced with synthetic ones before any attack runs.</p></div>
+      <div class="stack"><h3>How do I upgrade?</h3><p class="muted">We set up Report and Agent after a short call about your application and your permission to test it. Nothing is charged inside the app.</p></div>
+      <div class="stack"><h3>Which AI models can I test?</h3><p class="muted">OpenAI, Anthropic, Groq and Mistral with your own key, or Arisec's local test model when you run Arisec yourself.</p></div>
+      <div class="stack"><h3>Do you see my customers' data?</h3><p class="muted">Capture removes keys and hides emails and card numbers. Customer records are replaced with fake ones before any attack runs.</p></div>
     </div>
   </section>
 </main>
 <footer class="site-footer"><div class="container between">
-  <span>© Arisec. Checks run against mock tools and synthetic records.</span>
-  <span>Results describe the tested model and request, not a guarantee.</span>
+  <span>© Arisec · Security testing for AI assistants</span>
+  <span>Scans use fake customer data and a test mail address. Results describe the AI and request tested, not a guarantee.</span>
 </div></footer>
 <script src="/static/ui.js"></script><script src="/static/site.js"></script>
 </body></html>

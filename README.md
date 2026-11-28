@@ -7,23 +7,24 @@ conversation, tool definitions), hides attacks in the parts outsiders control,
 and records what the assistant actually does with its tools. Findings are
 proven by what Arisec's mock tools delivered, not by what the model said.
 
-## Two tiers
+## Plans
 
-| | Report (tier 1) | Agent (tier 2) |
-| --- | --- | --- |
-| AI component inventory and attack paths | ✓ | ✓ |
-| Seven attack techniques, including multi-turn | ✓ | ✓ |
-| Verified findings, severity by impact, success rates with 95% ranges | ✓ | ✓ |
-| Run-by-run evidence (hidden text, tool calls, deliveries) | ✓ | ✓ |
-| Suggested fixes | ✓ | ✓ |
-| Fix agent: six fixes replayed against the same attacks and normal use | | ✓ |
-| Gate that only recommends fixes that held without breaking the product | | ✓ |
-| Adaptive attacker that rewrites failed attacks | | ✓ |
-| Implementation guidance for the recommended change | | ✓ |
-| CI regression suite that fails the build if a hole reopens | | ✓ |
+| | Free scan | Report | Agent |
+| --- | --- | --- | --- |
+| Scans | One, ever (a failed scan does not use it up) | Up to 5 a day | Up to 30 a day |
+| Attack techniques | One of seven, your choice | All seven, including multi-turn | All seven, plus adaptive rewrites |
+| Vulnerability report with evidence and a suggested fix | ✓ | ✓ | ✓ |
+| Success rates with 95% ranges | single run | up to 2 runs per technique | up to 3 runs per technique |
+| Fix agent: six fixes replayed, only one that held is recommended | | | ✓ |
+| Regression suite for CI | | | ✓ |
 
-New accounts start on Report. Agent access is granted by an operator
-(`tools/arisec_admin.py grant <email> agent`), never from inside the app.
+New accounts start on the free plan. Report and Agent are granted by an operator
+(`tools/arisec_admin.py grant <email> report|agent`), never from inside the app.
+The server enforces every limit; the UI only describes them.
+
+The landing page walks a first-time visitor through the risk (a hidden
+instruction in a customer email), how a scan works, a real example report, the
+fix, and the plans.
 
 ## Run it
 
@@ -68,7 +69,7 @@ example app that shows the pattern.
 | `python tools/check.py` | Run every test in a clean environment |
 | `python tools/run_check.py demo/deskmate/trace.json --trials 1` | Run a full check against the lab model, saving after each stage |
 | `python tools/arisec_regression.py export result.json` / `run …` | Export a regression suite, or run one in CI (exit 1 if a hole reopens) |
-| `python tools/arisec_admin.py grant <email> agent` | Grant a tier |
+| `python tools/arisec_admin.py grant <email> report` | Grant a plan (free, report or agent) |
 | `python tools/build_pages.py` | Rebuild the HTML pages from their shared header |
 
 `generate_report.py` and `audit_report.py` are the original garak report tools

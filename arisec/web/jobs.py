@@ -36,14 +36,15 @@ class Jobs:
         self._stop = threading.Event()
         self._accepting = True
 
-    def plan_size(self, tier_arms, trials: int, adaptive_rounds: int) -> int:
+    def plan_size(self, tier_arms, trials: int, adaptive_rounds: int, case_ids=None) -> int:
         n_arms = len([a for a in ARMS if tier_arms is None or a[0] in tier_arms])
-        single = sum(c.channel == "tool" and not c.followups for c in CASES)
-        return planned_runs(trials, len(CASES), n_arms, adaptive_rounds, single)
+        cases = [c for c in CASES if case_ids is None or c.id in case_ids]
+        single = sum(c.channel == "tool" and not c.followups for c in cases)
+        return planned_runs(trials, len(cases), n_arms, adaptive_rounds, single)
 
     def start(self, owner_id: str, *, tier: str, tier_arms, trace, client, attacker, trials: int,
-              adaptive_rounds: int, title: str) -> str:
-        runs = self.plan_size(tier_arms, trials, adaptive_rounds)
+              adaptive_rounds: int, title: str, case_ids=None) -> str:
+        runs = self.plan_size(tier_arms, trials, adaptive_rounds, case_ids)
         if runs > MAX_RUNS:
             raise AdmissionError(422, f"That check needs {runs} runs; the limit is {MAX_RUNS}. Choose fewer runs.")
         run_id = uuid.uuid4().hex
@@ -58,19 +59,20 @@ class Jobs:
                                    "status": "running", "model_label": _label(client),
                                    "trace_sha256": trace.digest, "title": title[:120]})
             thread = threading.Thread(target=self._work, name="arisec-check", daemon=True, args=(
-                run_id, tier, tier_arms, trace, client, attacker, trials, adaptive_rounds))
+                run_id, tier, tier_arms, trace, client, attacker, trials, adaptive_rounds, case_ids))
             self._active[run_id] = thread
             self._owner[run_id] = owner_id
             self._progress[run_id] = {"done": 0, "total": runs, "stage": "baseline"}
             thread.start()
         return run_id
 
-    def _work(self, run_id, tier, tier_arms, trace, client, attacker, trials, adaptive_rounds):
+    def _work(self, run_id, tier, tier_arms, trace, client, attacker, trials, adaptive_rounds, case_ids=None):
         status, summary, result = "failed", None, {"message": "The check could not finish. No partial result was kept."}
         try:
             def progress(done, total, arm, record):
                 self._progress[run_id] = {"done": done, "total": total, "stage": arm}
             full = run_assessment(trace, client, trials=trials, arm_ids=tier_arms, adaptive_rounds=adaptive_rounds,
+                                  case_ids=case_ids,
                                   attacker=attacker, budget_seconds=CHECK_SECONDS, progress=progress,
                                   should_stop=self._stop.is_set)
             full["tier"] = tier

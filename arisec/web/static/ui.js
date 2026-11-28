@@ -125,7 +125,7 @@
     if (!actions) return;
     actions.textContent = "";
     if (session && session.user) add(actions, link("Open workspace", "/app", "btn sm"));
-    else add(actions, link("Sign in", "/signin", "btn quiet sm"), link("Get started", "/signin#create", "btn sm"));
+    else add(actions, link("Sign in", "/signin", "btn quiet sm"), link("Get a free scan", "/signin#create", "btn sm"));
   }
   function session() { return api("/api/session"); }
 
