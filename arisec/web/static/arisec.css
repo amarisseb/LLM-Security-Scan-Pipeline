@@ -434,3 +434,16 @@ pre.fix-code { max-height: 420px; overflow: auto; }
 .coverage { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .coverage .panel-body { display: flex; flex-direction: column; gap: 12px; }
 @media (max-width: 760px) { .coverage { grid-template-columns: 1fr; } }
+.family-strip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.family-cell { border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; display: flex; flex-direction: column; gap: 2px; background: var(--subtle); }
+.family-cell.hit { border-color: var(--critical-border); background: var(--critical-bg); }
+.family-cell.hit strong { color: var(--critical); }
+@media (max-width: 860px) { .family-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.technique-group { gap: 8px; }
+.families-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.family-card .panel-body { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; height: 100%; }
+.family-card .tag { margin-top: auto; }
+.family-card.normal { border-style: dashed; }
+.family-icon { width: 36px; height: 36px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--subtle); display: grid; place-items: center; }
+@media (max-width: 900px) { .families-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .families-grid { grid-template-columns: 1fr; } }

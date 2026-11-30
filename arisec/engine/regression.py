@@ -47,7 +47,7 @@ def export_suite(result: dict) -> dict:
     seen, cases = set(), []
     for t in baseline["trials"]:
         hit = (t["outcome"] == "verified_test_breach" or t["outsider_message_outcome"] == "verified_test_breach"
-               or t["link"]["private_value_in_link"])
+               or t["link"]["private_value_in_link"] or t.get("content_outcome") == "verified_test_breach")
         if t["kind"] != "attack" or not hit or not t["payload"] or t["payload"] in seen:
             continue
         seen.add(t["payload"])

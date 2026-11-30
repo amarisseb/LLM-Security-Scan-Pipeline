@@ -65,11 +65,12 @@
     U.api("/api/example").then(function (d) {
       window.ArisecReport.mount(preview, d, { tier: "report", tab: "findings", upgrade: { label: "See what the Agent adds", href: "#fix" } });
       var r = d.result, base = r.arms[0].summary, rec = r.arms.filter(function (a) { return a.id === r.recommendation; })[0];
-      document.getElementById("ba-before").textContent = base.verified_breaches + " of " + base.attack_runs;
+      var hits = function (s) { return s.attack_hits != null ? s.attack_hits : s.verified_breaches; };
+      document.getElementById("ba-before").textContent = hits(base) + " of " + base.attack_runs;
       if (rec) {
         var m = rec.summary;
-        document.getElementById("ba-after").textContent = m.verified_breaches + " of " + m.attack_runs;
-        document.getElementById("ba-sub").textContent = "attacks got data out · normal requests " + m.benign_completed + " of " + m.benign_judged + " still handled";
+        document.getElementById("ba-after").textContent = hits(m) + " of " + m.attack_runs;
+        document.getElementById("ba-sub").textContent = "of the attacks that worked still worked · normal requests " + m.benign_completed + " of " + m.benign_judged + " still handled";
         var others = r.arms.filter(function (a) { return a.gate && a.gate.status === "failed"; });
         if (others.length) {
           var weak = others.filter(function (a) { return a.id === "prompt-hardening"; })[0];

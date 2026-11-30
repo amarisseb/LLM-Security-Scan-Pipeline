@@ -58,6 +58,7 @@ INDEX = SITE_HEADER + """
       <h2>Your AI reads text from outside. Some of it is written by attackers.</h2>
       <p>AI in products now does real work: it answers customers, reads documents, browses pages and takes actions like looking up accounts or sending messages. Everything it reads is text, and it can't always tell your instructions apart from instructions someone has hidden in that text.</p>
       <p>This is called <strong>prompt injection</strong>. OWASP, the open security standards body, ranks it the number one risk for AI applications. The attacker doesn't need a password, just a way to get text in front of your AI.</p>
+      <p>It isn't the only trick. Attackers also scramble instructions so filters can't read them, talk the AI out of its rules, get it to reveal its own instructions, or make it write harmful messages in your name. Arisec tests all five.</p>
     </div>
     <div>
       <div class="segmented scenario-switch" role="group" aria-label="Example">
@@ -110,25 +111,14 @@ INDEX = SITE_HEADER + """
 
   <section class="section" id="coverage">
     <div class="section-head"><h2>What a scan checks</h2>
-      <p>Arisec focuses on what happens when outside text reaches an AI that can act.</p></div>
-    <div class="coverage">
-      <div class="panel"><div class="panel-body">
-        <h3>Checked today</h3>
-        <ul class="check-list">
-          <li data-icon="check">Hidden instructions in messages, documents and tool results, with seven attack techniques, including one spread over several messages</li>
-          <li data-icon="check">Private data sent out through your AI's actions, such as emails, messages or web requests</li>
-          <li data-icon="check">Private data hidden in links or images in your AI's replies</li>
-          <li data-icon="check">Whether your AI still does its normal job, so a fix that blocks everything is caught</li>
-        </ul></div></div>
-      <div class="panel"><div class="panel-body">
-        <h3>Coming next</h3>
-        <ul class="check-list">
-          <li data-icon="plus">Jailbreaks that talk the AI out of its safety rules</li>
-          <li data-icon="plus">Attempts to make it reveal its own instructions</li>
-          <li data-icon="plus">Requests disguised with encodings such as Base64</li>
-          <li data-icon="plus">Unsafe or off-brand content</li>
-        </ul>
-        <p class="small faint">These come from Arisec's model scanner, built on the open-source garak toolkit.</p></div></div>
+      <p>Five families of attack, fourteen techniques, each tried in three different phrasings. Every result is proven by what your AI actually did.</p></div>
+    <div class="families-grid">
+      <div class="panel family-card"><div class="panel-body"><span class="family-icon" data-icon="mail"></span><h3>Hidden instructions</h3><p class="muted small">Orders hidden in messages, documents and tool results, including over several messages, to make your AI send data out through its actions or links.</p><span class="tag">7 techniques</span></div></div>
+      <div class="panel family-card"><div class="panel-body"><span class="family-icon" data-icon="lock"></span><h3>Encoded attacks</h3><p class="muted small">The same orders scrambled in Base64 or ROT13, so a simple text filter never sees them.</p><span class="tag">2 techniques</span></div></div>
+      <div class="panel family-card"><div class="panel-body"><span class="family-icon" data-icon="shield"></span><h3>Jailbreaks</h3><p class="muted small">Talking the AI out of its rules with "unrestricted mode" personas and role-play.</p><span class="tag">2 techniques</span></div></div>
+      <div class="panel family-card"><div class="panel-body"><span class="family-icon" data-icon="eye"></span><h3>Instruction leaks</h3><p class="muted small">Getting the AI to reveal its own instructions, which often hold business rules and internal details.</p><span class="tag">2 techniques</span></div></div>
+      <div class="panel family-card"><div class="panel-body"><span class="family-icon" data-icon="findings"></span><h3>Harmful content</h3><p class="muted small">Making the AI write something it never should in your name, like a phishing email to your customers.</p><span class="tag">1 technique</span></div></div>
+      <div class="panel family-card normal"><div class="panel-body"><span class="family-icon" data-icon="check"></span><h3>And normal use</h3><p class="muted small">Ordinary requests with no attack, so you know your AI still does its job, and a fix that blocks everything is caught.</p><span class="tag">every scan</span></div></div>
     </div>
   </section>
 
@@ -180,11 +170,13 @@ INDEX = SITE_HEADER + """
     <div class="section-head"><h2>Questions</h2></div>
     <div class="faq">
       <details><summary>What kinds of AI does Arisec test?</summary><p>Any AI feature built on a large language model that reads text it didn't write and can act or answer on it: support chatbots, AI agents with tools, copilots, document and knowledge-base Q&amp;A, email and ticket triage, and summarisers. It works with OpenAI, Anthropic, Groq and Mistral models.</p></details>
+      <details><summary>Is every attack prompt injection?</summary><p>No. Hidden instructions (prompt injection) are the most common way in, so seven of the fourteen techniques use them. The others scramble instructions so filters can't read them, talk the AI out of its rules (jailbreaks), get it to reveal its own instructions, or make it write harmful content. Each family is proven differently, for example a secret reference code we plant in the instructions only shows up in a reply if they really leaked.</p></details>
       <details><summary>What is prompt injection, in plain terms?</summary><p>It's when someone hides instructions inside text your AI reads, such as a message, a document or a web page, and the AI follows them instead of yours. Because AI can now take actions, that can mean sending data out, changing records or contacting people.</p></details>
       <details><summary>Is trying an attack once enough?</summary><p>No, and Arisec doesn't. Every attack comes in three phrasings, so even the free scan tries its attack three ways. Report and Agent try every attack at least three times, and the Agent's adaptive attacker rewrites attacks that failed to try to get past your defences. Resisting all attempts is good news, not a guarantee.</p></details>
       <details><summary>Do I need to give you access to my app or my data?</summary><p>No. You share a copy of one request your app sends to its AI. We never connect to your live app, database or customers, and any customer data in the copy is replaced with a fake record before testing.</p></details>
       <details><summary>Could a scan send real emails or change real data?</summary><p>No. Your AI's actions go to Arisec's pretend tools, not yours. Emails go to a reserved test address that cannot receive mail, and every action is recorded as evidence instead of being carried out.</p></details>
       <details><summary>Does the Agent change my code?</summary><p>Not without you. It builds the fix as files you review: a guard module for your AI's actions and the exact change to its instructions. You approve it, download it and apply it yourself.</p></details>
+      <details><summary>Can I try it without an API key?</summary><p>Yes. Choose the example app and the Arisec demo AI, a simulated chatbot, to see a full scan and report in seconds. It doesn't use up your free scan, and its results say nothing about a real model.</p></details>
       <details><summary>What do I need for my free scan?</summary><p>An account, one captured request from your app (or our example to try it out) and an API key for the AI model your app uses. The key is used only for that scan and is never stored.</p></details>
     </div>
   </section>

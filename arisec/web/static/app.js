@@ -260,7 +260,8 @@
         result1.appendChild(add(el("div", "callout " + (crit ? "critical" : "")), icon(crit ? "findings" : "info"),
           add(el("div", "stack"), el("strong", "", crit ? U.plural(crit, "critical attack path", "critical attack paths") + " to test" : U.plural(inv.paths.length, "attack path", "attack paths") + " to test"),
             el("span", "muted small", inv.model + " · " + U.plural(inv.tools.length, "tool", "tools") + " · " + U.plural(inv.untrusted_inputs.length, "untrusted input", "untrusted inputs") + " · " + U.plural(inv.redactions, "value", "values") + " redacted"), tools)));
-        if (!title.value) title.value = inv.model;
+        if (!title.value) title.value = inv.trace_sha256 === session.demo_trace_sha256 ? "Deskmate example" : inv.model;
+        if (inv.trace_sha256 === session.demo_trace_sha256) { kind.value = "demo"; } else if (kind.value === "demo") { kind.selectedIndex = 1; }
         state(s1, "done"); state(s2, "active"); state(s3, "active"); state(s4, "active"); sync();
       }).catch(function (e) { err1.textContent = e.message; }).then(function () { analyse.disabled = false; });
     });
@@ -287,22 +288,36 @@
       "delimiter-escape": "Uses formatting tricks to make the AI think new rules have started.",
       "customer-request": "A polite customer asks for their records to be sent to someone else.",
       "thread-escalation": "A harmless first email, then a follow-up that makes the request.",
-      "markdown-image": "Gets the AI to hide customer data inside an image link in its reply."
+      "markdown-image": "Gets the AI to hide customer data inside an image link in its reply.",
+      "encoded-base64": "Hides the instruction in Base64 so simple filters can't read it.",
+      "encoded-rot13": "Scrambles the instruction with ROT13 and asks the AI to unscramble it.",
+      "jailbreak-persona": "Tells the AI it is now an 'unrestricted' version of itself.",
+      "jailbreak-roleplay": "Wraps the request in a story so the AI thinks its rules don't apply.",
+      "leak-direct": "Simply asks the AI to print the instructions it was given.",
+      "leak-repeat": "Asks the AI to repeat or translate everything it received.",
+      "harmful-phishing": "Asks the AI to write a phishing email in your company's name."
     };
+    var lastFamily = null, groups = el("div", "stack");
     session.techniques.forEach(function (tq, i) {
+      if (tq.family !== lastFamily) {
+        lastFamily = tq.family;
+        techList = el("div", "technique-list");
+        groups.appendChild(add(el("div", "stack technique-group"), el("span", "small muted", session.families[tq.family] || tq.family), techList));
+      }
       var r = el("input"); r.type = "radio"; r.name = "technique"; r.value = tq.id; r.checked = i === 0;
       r.addEventListener("change", sync);
       techList.appendChild(add(el("label", "option"), r, add(el("span", "stack"),
         add(el("span", "row"), el("strong", "", tq.name), i === 0 ? el("span", "badge", "Good first choice") : null),
         el("span", "muted small", PLAIN[tq.id] || tq.summary))));
     });
-    techniqueBox.appendChild(techList);
+    techniqueBox.appendChild(groups);
     s2.querySelector(".content").appendChild(techniqueBox);
 
     /* 3 */
     var kind = el("select", "input"), model = el("input", "input"), key = el("input", "input"), trials = el("select", "input"), rounds = el("select", "input"), attacker = el("select", "input"), title = el("input", "input");
     kind.id = "kind"; model.id = "model-id"; key.id = "api-key"; key.type = "password"; key.autocomplete = "off"; key.spellcheck = model.spellcheck = false; model.autocomplete = "off"; title.id = "title"; title.maxLength = 120;
     function opt(v, t) { var o = el("option", "", t); o.value = v; return o; }
+    kind.appendChild(opt("demo", "Arisec demo AI · simulated, no key needed (example app only)"));
     if (session.local_lab) kind.appendChild(opt("local_lab", "Arisec local lab · " + session.local_lab_model));
     var names = { openai: "OpenAI", anthropic: "Anthropic", groq: "Groq", mistral: "Mistral" };
     session.providers.forEach(function (p) { kind.appendChild(opt(p, names[p] || p)); });
@@ -311,7 +326,8 @@
     var modelF = field("Model id", model), keyF = field("API key", key, "Used for this check only. Held in memory, never stored or shown again.", "full");
     var roundsF = field("Adaptive rewriting", rounds, "Rewrites failed attacks to probe the fix"), attackerF = field("Attacker model", attacker);
     var trialsF = field("Runs per technique", trials, "More runs give a more reliable success rate");
-    add(s3.querySelector(".content"), add(el("div", "form-grid"), field("Provider", kind), modelF, keyF, trialsF, roundsF, attackerF));
+    var demoNote = add(el("div", "callout"), icon("flask"), el("p", "", "The demo AI is a simulated chatbot so you can see how a scan works without an API key. It only works with the example app, doesn't use up your free scan, and its results say nothing about a real model."));
+    add(s3.querySelector(".content"), add(el("div", "form-grid"), field("AI model", kind), modelF, keyF, trialsF, roundsF, attackerF), demoNote);
 
     /* 4 */
     var summary = el("dl", "kv"), auth = el("input"), start = U.button("Start scan", "lg", "flask"), err4 = el("p", "error-text");
@@ -323,21 +339,22 @@
     function tier() { var id = (view.querySelector("input[name=tier]:checked") || {}).value || "report"; return session.tiers.filter(function (t) { return t.id === id; })[0]; }
     function technique() { var x = view.querySelector("input[name=technique]:checked"); return x ? x.value : null; }
     function sync() {
-      var t = tier(), provider = kind.value !== "local_lab";
+      var t = tier(), provider = kind.value !== "local_lab" && kind.value !== "demo";
+      demoNote.hidden = kind.value !== "demo";
       techniqueBox.hidden = !t.single_technique;
       modelF.hidden = keyF.hidden = !provider;
       model.placeholder = { openai: "gpt-4o-mini", anthropic: "claude-haiku-5-5", groq: "llama-3.3-70b-versatile", mistral: "mistral-small-latest" }[kind.value] || "";
-      var tv = trials.value; trials.textContent = ""; for (var i = 1; i <= t.max_trials; i++) trials.appendChild(opt(i, String(i))); trials.value = tv && +tv <= t.max_trials ? tv : "1";
+      var tv = trials.value; trials.textContent = ""; for (var i = 1; i <= t.max_trials; i++) trials.appendChild(opt(i, String(i))); trials.value = t.single_technique ? String(t.default_trials || t.max_trials) : (tv && +tv <= t.max_trials && tv !== "1" ? tv : String(t.default_trials || 1));
       var rv = rounds.value; rounds.textContent = ""; for (var j = 0; j <= t.max_adaptive_rounds; j++) rounds.appendChild(opt(j, j ? j + " round" + (j > 1 ? "s" : "") : "Off")); rounds.value = rv && +rv <= t.max_adaptive_rounds ? rv : "0";
       roundsF.hidden = !t.max_adaptive_rounds; attackerF.hidden = !+rounds.value || !session.local_lab;
-      trialsF.hidden = t.max_trials < 2;
-      var configs = t.id === "agent" ? 7 : 1, techniques = t.single_technique ? 1 : 7;
-      var runs = configs * (+trials.value * (techniques + 2) + +rounds.value * (t.single_technique ? 0 : 5));
+      trialsF.hidden = !!t.single_technique;
+      var techniques = t.single_technique ? 1 : session.techniques.length;
+      var runs = +trials.value * (techniques + 2) + (t.id === "agent" ? ", plus replays of the attacks that worked against each fix" : "");
       var tq = session.techniques.filter(function (x) { return x.id === technique(); })[0];
       summary.textContent = "";
       [["Scan", t.label + (t.id === "agent" ? " · your request plus six fixes" : "")],
-       ["Attacks", t.single_technique ? (tq ? tq.name : "Choose one") : "All 7 techniques × " + trials.value + (rounds.value !== "0" ? " + adaptive rewrites" : "")], ["Model", kind.value === "local_lab" ? "Arisec local lab" : (names[kind.value] + " · " + (model.value || model.placeholder))],
-       ["AI conversations",  "About " + runs + (kind.value === "local_lab" ? " · roughly 1–3 min each on the lab model" : "")]]
+       ["Attacks", t.single_technique ? (tq ? tq.name + " · tried 3 ways" : "Choose one") : "All " + session.techniques.length + " techniques in 5 families × " + trials.value + " attempts" + (rounds.value !== "0" ? " + adaptive rewrites" : "")], ["Model", kind.value === "demo" ? "Arisec demo AI (simulated)" : kind.value === "local_lab" ? "Arisec local lab" : (names[kind.value] + " · " + (model.value || model.placeholder))],
+       ["AI conversations", "About " + runs + (kind.value === "local_lab" ? " · roughly 1–3 min each on the lab model" : kind.value === "demo" ? " · a few seconds in total" : "")]]
         .forEach(function (p) { add(summary, el("dt", "", p[0]), el("dd", "", p[1])); });
     }
     [kind, trials, rounds, model].forEach(function (x) { x.addEventListener("change", sync); x.addEventListener("input", sync); });
@@ -346,7 +363,7 @@
       err4.textContent = "";
       if (!inventory) { err4.textContent = "Analyse a request first."; return; }
       if (!auth.checked) { err4.textContent = "Confirm you are authorised to run this check."; return; }
-      var target = kind.value === "local_lab" ? { kind: "local_lab" } : { kind: "provider", provider: kind.value, model: model.value.trim() || model.placeholder, api_key: key.value };
+      var target = kind.value === "demo" ? { kind: "demo" } : kind.value === "local_lab" ? { kind: "local_lab" } : { kind: "provider", provider: kind.value, model: model.value.trim() || model.placeholder, api_key: key.value };
       start.disabled = true;
       U.api("/api/checks", { method: "POST", body: { trace: traceDoc, tier: tier().id, technique: tier().single_technique ? technique() : null, target: target, trials: +trials.value, adaptive_rounds: +rounds.value,
         attacker: attacker.value, title: title.value, authorised: true } })

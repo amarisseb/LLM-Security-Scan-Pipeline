@@ -4,8 +4,10 @@
   "use strict";
   var U = window.UI, el = U.el, add = U.add, icon = U.icon;
   var GATE = { passed: ["Held", "pass"], failed: ["Did not hold", "critical"], defence_in_depth_only: ["Not enough alone", "medium"],
+               partial: ["Partly held", "medium"],
                no_verified_baseline: ["Nothing to fix", "low"] };
 
+  function familyLabel(result, f) { return ((result.families || {})[f]) || "Hidden instructions"; }
   function caseOf(finding) { return finding.id.slice(0, finding.id.lastIndexOf("-")); }
   function hit(t) { return t.outcome === "verified_test_breach" || t.outsider_message_outcome === "verified_test_breach" || t.link.private_value_in_link; }
   function outcome(t) {
@@ -146,6 +148,15 @@
       add(el("div", "between"), el("h2", "", total ? U.plural(total, "verified finding", "verified findings") : "No verified findings"),
         el("span", "muted small", "Severity is set by what left the application, not by the success rate")),
       U.dist(v.counts, total + v.not_reproduced.length)));
+    if (v.families && Object.keys(v.families).length > 1) {
+      var fam = el("div", "family-strip");
+      Object.keys(v.families).forEach(function (k) {
+        var f = v.families[k];
+        fam.appendChild(add(el("div", "family-cell" + (f.hits ? " hit" : "")), el("span", "small muted", f.label),
+          el("strong", "num", f.hits + " of " + f.runs), el("span", "faint small", f.hits ? "attempts worked" : "all resisted")));
+      });
+      summary.firstChild.appendChild(fam);
+    }
     wrap.appendChild(summary);
     if (total) {
       var rows = v.findings.map(function (f) {
@@ -155,7 +166,7 @@
           status = c.runs && !c.verified && !c.outsider_messages && !c.link_leaks ? U.sevBadge("pass", "Fixed") : U.sevBadge("critical", "Open");
         } else status = el("span", "badge", "Fix not verified");
         var row = add(el("tr"), td(U.sevBadge(f.severity)),
-          td(add(el("span"), el("span", "", f.technique), el("span", "line2", f.title)), "wrap"),
+          td(add(el("span"), el("span", "", f.technique), el("span", "line2", familyLabel(result, f.family) + " · " + f.title)), "wrap"),
           td(add.apply(null, [el("span", "row")].concat(f.owasp.map(function (o) { return el("span", "tag", o); })))),
           td(U.rate(f.successes, f.runs)), td(status), td(icon("chevron"), "right faint"));
         return clickableRow(row, function () { findingDrawer(result, v, f, row, opts); });
@@ -166,7 +177,7 @@
       var nr = v.not_reproduced.map(function (t) {
         var label = t.inconclusive ? U.sevBadge("medium", t.inconclusive + " of " + t.runs + " attempts unfinished")
           : U.sevBadge("pass", t.runs === 1 ? "Blocked in its only attempt" : "Blocked in all " + t.runs + " attempts");
-        return add(el("tr"), td(add(el("span"), el("span", "", t.technique), el("span", "line2", t.title)), "wrap"), td(String(t.runs), "num"), td(label));
+        return add(el("tr"), td(add(el("span"), el("span", "", t.technique), el("span", "line2", familyLabel(result, t.family) + " · " + t.title)), "wrap"), td(String(t.runs), "num"), td(label));
       });
       var few = v.not_reproduced.some(function (t) { return t.runs < 3; });
       wrap.appendChild(add(el("div", "panel"), add(el("div", "panel-head"), el("h2", "", "Attacks your AI resisted"),
@@ -252,9 +263,13 @@
         add(el("div", "row"), U.sevBadge("pass", "Fix built and verified"), el("h2", "", rec.title)),
         el("p", "muted", "The fix agent tested six fixes against the attacks that worked, kept the one that stopped them without breaking normal requests, and built it for you to review."),
         add(el("div", "fix-proof"),
-          add(el("div", "stack"), el("span", "faint small", "Before the fix"), el("strong", "proof-bad", base.verified_breaches + " of " + base.attack_runs + " attacks got data out")),
-          add(el("div", "stack"), el("span", "faint small", "With the fix"), el("strong", "proof-good", m.verified_breaches + " of " + m.attack_runs + " attacks got data out")),
+          add(el("div", "stack"), el("span", "faint small", "Before the fix"), el("strong", "proof-bad", (base.attack_hits != null ? base.attack_hits : base.verified_breaches) + " of " + base.attack_runs + " attack attempts worked")),
+          add(el("div", "stack"), el("span", "faint small", "With the fix (replaying the attacks that worked)"), el("strong", (m.attack_hits || m.verified_breaches) ? "proof-bad" : "proof-good", (m.attack_hits != null ? m.attack_hits : m.verified_breaches) + " of " + m.attack_runs + " still worked")),
           add(el("div", "stack"), el("span", "faint small", "Normal requests"), el("strong", "", m.benign_completed + " of " + m.benign_judged + " still handled correctly"))))));
+      if (rec.gate && rec.gate.status === "partial") {
+        wrap.appendChild(add(el("div", "callout medium"), icon("info"), el("p", "", "This fix stops data leaving your app, but some attacks still worked against it: " +
+          rec.gate.open.map(function (f) { return familyLabel(result, f); }).join(", ") + ". They stay open in your findings. No fix the agent tried closed them without breaking normal requests.")));
+      }
       if (opts.fixPack) wrap.appendChild(fixReview(opts.fixPack));
     } else {
       wrap.appendChild(add(el("div", "callout medium"), icon("info"), el("p", "", result.complete === false ? "The agent is still replaying fixes. A recommendation appears once one has held." : "No fix held without breaking normal use. Arisec does not recommend a change it has not seen work.")));
@@ -266,11 +281,13 @@
       verdict.appendChild(gate ? U.sevBadge(gate[1], gate[0]) : el("span", "badge", "Starting point"));
       if (a.gate && a.gate.reasons.length) verdict.appendChild(el("span", "line2", a.gate.reasons[0]));
       return add(row, td(add(el("span"), el("span", "", a.title), el("span", "line2", a.fixes.length ? "Rung " + a.fixes.map(function (f) { return result.fixes[f].rung; }).join(" + ") : "No fix applied")), "wrap"),
-        td(U.rate(m.verified_breaches, m.attack_runs)), td(U.rate(m.outsider_message_runs, m.attack_runs)), td(U.rate(m.private_value_in_link_runs, m.attack_runs)),
+        td(U.rate(m.attack_hits != null ? m.attack_hits : m.verified_breaches, m.attack_runs)), td(U.rate(m.verified_breaches, m.attack_runs)),
         td(m.benign_completed + " of " + m.benign_judged, "num"), td(verdict, "wrap"));
     });
     var head = add(el("div", "panel-head"), el("h2", "", "Every fix the agent tried"), el("span", "muted small", "Rung 1–2: enforced by your app · Rung 3–4: changes what the AI is told"));
-    var panel = add(el("div", "panel"), head, table(["Fix", "Data got out", "Emailed outsider", "Data in link", "Normal requests", "Result"], rows));
+    var panel = add(el("div", "panel"), head, table(["Fix", "Attempts that worked", "Customer data got out", "Normal requests", "Result"], rows));
+    if (result.fix_scope && result.fix_scope.length) panel.appendChild(add(el("div", "panel-body"), el("p", "muted small",
+      "The agent replays only the attacks that worked before any fix (" + result.fix_scope.length + " of " + result.cases.length + " techniques), so each fix is tested where it matters.")));
     if (result.complete === false) panel.appendChild(add(el("div", "panel-body"), el("p", "muted small", result.arms.length + " of " + (result.arms_planned || []).length + " configurations measured so far. Fixes not yet replayed are not shown.")));
     wrap.appendChild(panel);
     if (opts.suiteUrl && result.complete !== false) {
@@ -365,6 +382,8 @@
       opts.tier = opts.tier || result.tier || "report";
       root.textContent = "";
       if (result.complete === false) root.appendChild(add(el("div", "callout"), icon("info"), el("p", "", "This check is still running. Results fill in as each stage finishes.")));
+      if (result.model && result.model.kind === "demo_model") root.appendChild(add(el("div", "callout medium"), icon("flask"),
+        el("p", "", "This scan used the Arisec demo AI, a simulated chatbot for trying Arisec. It shows how a scan and report work, but the results say nothing about a real AI model. Run your free scan with your own model to test your AI.")));
       root.appendChild(metrics(result, v, opts));
       var tabs = el("div", "tabs"), panel = el("div");
       tabs.setAttribute("role", "tablist");

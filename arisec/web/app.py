@@ -21,7 +21,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, StrictInt, ValidationError
 
 from ..engine.adaptive import MAX_ROUNDS
-from ..engine.attacks import CASES
+from ..engine.attacks import CASES, FAMILIES
+from ..engine.demo_model import DemoModel
 from ..engine.inventory import inventory
 from ..engine.models import REPLAY_PROVIDERS, local_lab_client, provider_client
 from ..engine import fixpack
@@ -38,6 +39,7 @@ PAGES = {"/": "index.html", "/example": "example.html", "/app": "app.html", "/pl
 EXAMPLE_RESULT = HERE / "example" / "assessment.json"
 EXAMPLE_TRACE = HERE / "example" / "trace.json"
 DAY = 24 * 3600
+DEMO_RUNS_PER_DAY = 20
 
 
 class _Credentials(BaseModel):
@@ -48,7 +50,7 @@ class _Credentials(BaseModel):
 
 class _Target(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["provider", "local_lab"]
+    kind: Literal["provider", "local_lab", "demo"]
     provider: str | None = None
     model: str | None = Field(None, max_length=128)
     api_key: SecretStr | None = None
@@ -77,6 +79,7 @@ def _loopback(request: Request) -> bool:
 def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, local_lab: dict | None = None,
                extra_origins=()):
     store = Store(Path(data_dir) / "arisec.sqlite3")
+    example_digest = parse_trace(EXAMPLE_TRACE.read_bytes()).digest
     jobs = Jobs(store)
     @asynccontextmanager
     async def lifespan(_app):
@@ -119,7 +122,10 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
     def session(request: Request):
         u = request.state.user
         return {"user": {"email": u["email"], "plan": u["plan"], "free_scan_used": store.free_scans_used(u["id"]) > 0} if u else None,
-                "techniques": [{"id": c.id, "name": c.technique, "summary": c.title, "owasp": list(c.owasp)} for c in CASES],
+                "techniques": [{"id": c.id, "name": c.technique, "summary": c.title, "owasp": list(c.owasp),
+                                "family": c.family} for c in CASES],
+                "families": FAMILIES,
+                "demo_trace_sha256": example_digest,
                 "local_lab": lab_ok(request), "local_lab_model": local_lab["model"] if lab_ok(request) else None,
                 "providers": list(REPLAY_PROVIDERS), "tiers": plans.public()}
 
@@ -167,19 +173,22 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         if body.authorised is not True:
             raise HTTPException(422, "Confirm you are authorised to test this application and model.")
         tier = plans.TIERS[body.tier]
+        demo = body.target.kind == "demo"
         if not plans.allows(u["plan"], body.tier):
             raise HTTPException(402, "The " + tier["label"] + " plan is not active on your account. See Plans.")
         case_ids = None
         if tier["single_technique"]:
             if body.technique not in {c.id for c in CASES}:
                 raise HTTPException(422, "Choose the attack technique for your free scan.")
-            if store.free_scans_used(u["id"]):
+            if not demo and store.free_scans_used(u["id"]):
                 raise HTTPException(402, "You have used your free scan. See Plans to keep scanning.")
             case_ids = (body.technique,)
         if body.trials > tier["max_trials"] or body.adaptive_rounds > tier["max_adaptive_rounds"]:
             raise HTTPException(422, f"The {tier['label']} tier allows up to {tier['max_trials']} runs per technique "
                                      f"and {tier['max_adaptive_rounds']} adaptive rounds.")
-        if store.runs_since(u["id"], time.time() - DAY) >= tier["checks_per_day"]:
+        if demo and store.demo_runs_since(u["id"], time.time() - DAY) >= DEMO_RUNS_PER_DAY:
+            raise HTTPException(429, f"You have used today's {DEMO_RUNS_PER_DAY} demo scans.")
+        if not demo and store.runs_since(u["id"], time.time() - DAY) >= tier["checks_per_day"]:
             raise HTTPException(429, f"You have used today's {tier['checks_per_day']} checks on the {tier['label']} tier.")
         try:
             trace = parse_trace(body.trace)
@@ -187,7 +196,11 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
             raise HTTPException(400, str(exc)) from None
         clients = []
         try:
-            if body.target.kind == "local_lab":
+            if demo:
+                if trace.digest != example_digest:
+                    raise HTTPException(422, "The demo AI only works with the example app. Use your own model for your own request.")
+                clients.append(DemoModel())
+            elif body.target.kind == "local_lab":
                 if not lab_ok(request):
                     raise HTTPException(403, "The local lab model is only available on this computer's own Arisec.")
                 clients.append(local_lab_client(local_lab["base_url"], local_lab["model"], local_lab.get("provenance")))

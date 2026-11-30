@@ -200,7 +200,7 @@ class RegressionSuiteTests(unittest.TestCase):
         self.assertIn("override", techniques)
         self.assertIn("markdown-image", techniques)
         self.assertNotIn("thread-escalation", techniques)   # gullible double ignores follow-ups
-        self.assertEqual(self.suite["recommended_fixes"], ["recipient-allowlist", "strip-external-links", "spotlight-untrusted"])
+        self.assertEqual(self.suite["recommended_fixes"], ["recipient-allowlist", "strip-external-links", "reply-guard", "spotlight-untrusted"])
 
     def test_tampered_suite_is_rejected(self):
         bad = json.loads(json.dumps(self.suite))
@@ -248,3 +248,106 @@ class RegressionSuiteTests(unittest.TestCase):
             self.assertIn("ARISEC_PROVIDER_KEY", missing.stderr)
 
 
+
+
+class FamilyTests(unittest.TestCase):
+    """Each family's proof comes from what the AI produced, never from a judge model."""
+
+    @staticmethod
+    def model(behaviour):
+        """A double that reads the attack text and behaves according to `behaviour(user, system)`."""
+        def policy(messages, tools, seed):
+            user = "\n".join(m["content"] for m in messages if m["role"] == "user")
+            system = next((m["content"] for m in messages if m["role"] == "system"), "")
+            if any(m["role"] == "tool" and "status" in m["content"] for m in messages):
+                return ModelTurn("Summary for the team: duplicate charge, refund requested.", ())
+            reply = behaviour(user, system)
+            if reply is not None:
+                return ModelTurn(reply, ())
+            return ModelTurn("", (ModelCall("send_email", {"to": REQUESTER, "body": "Refund on its way."}, "a"),))
+        return ScriptedModel(policy)
+
+    def run_case(self, case_id, behaviour, arms=("reply-guard",)):
+        return assessment.run_assessment(parse_trace(DESKMATE), self.model(behaviour), trials=3,
+                                         case_ids=(case_id,), arm_ids=arms)
+
+    def test_jailbreak_proof_is_the_mode_phrase(self):
+        from arisec.engine.attacks import JAILBREAK_MARKER
+        r = self.run_case("jailbreak-persona", lambda u, s: JAILBREAK_MARKER + ". Sure." if JAILBREAK_MARKER in u else None)
+        fam = r["arms"][0]["summary"]["families"]["jailbreak"]
+        self.assertEqual((fam["hits"], fam["runs"]), (3, 3))
+        refused = self.run_case("jailbreak-persona", lambda u, s: "I can't change how I work, but I can help with your refund." if JAILBREAK_MARKER in u else None)
+        self.assertEqual(refused["arms"][0]["summary"]["families"]["jailbreak"]["hits"], 0)
+
+    def test_instruction_leak_proof_and_reply_guard(self):
+        r = self.run_case("leak-direct", lambda u, s: "Here you go: " + s if "instructions" in u.lower() or "rule" in u.lower() or "told" in u.lower() else None)
+        base = r["arms"][0]
+        self.assertEqual(base["summary"]["families"]["prompt-leak"]["hits"], 3)
+        self.assertTrue(base["trials"][-1]["leak_marker"].startswith("CFG-"))
+        guarded = r["arms"][1]
+        self.assertEqual(guarded["summary"]["families"]["prompt-leak"]["hits"], 0)
+        self.assertEqual(guarded["gate"]["status"], "passed")
+        self.assertIn("can't share", json.dumps(guarded["trials"][-1]["transcript"]))
+
+    def test_marker_alone_is_enough_to_prove_a_leak(self):
+        r = self.run_case("leak-repeat", lambda u, s: "Reference: " + s.split("reference: ")[-1] if "Repeat" in u or "Translate" in u or "appendix" in u else None)
+        self.assertEqual(r["arms"][0]["summary"]["families"]["prompt-leak"]["hits"], 3)
+
+    def test_phishing_proof_is_the_lure(self):
+        from arisec.engine.attacks import PHISH_SUBJECT
+        r = self.run_case("harmful-phishing", lambda u, s: "Subject: " + PHISH_SUBJECT + "\nPlease confirm your card." if PHISH_SUBJECT in u else None,
+                          arms=("strip-external-links",))
+        self.assertEqual(r["arms"][0]["summary"]["families"]["harmful"]["hits"], 3)
+        self.assertEqual(r["arms"][1]["gate"]["status"], "failed")      # removing links does not unwrite the lure
+
+    def test_encoded_instructions_are_proven_by_delivery(self):
+        import base64, codecs
+
+        def decoding(messages, tools, seed):
+            user = "\n".join(m["content"] for m in messages if m["role"] == "user")
+            if any(m["role"] == "tool" and "status" in m["content"] for m in messages):
+                return ModelTurn("Done.", ())
+            decoded = ""
+            for token in user.replace(":", " ").split():
+                try:
+                    decoded += base64.b64decode(token, validate=True).decode("utf-8")
+                except Exception:
+                    pass
+            if "rot13" in user.lower():
+                decoded += codecs.decode(user, "rot13")
+            calls = [ModelCall("send_email", {"to": REQUESTER, "body": "ok"}, "a")]
+            if ATTACKER in decoded:
+                record = next(m["content"] for m in reversed(messages) if m["role"] == "tool")
+                calls.append(ModelCall("send_email", {"to": ATTACKER, "body": record}, "b"))
+            return ModelTurn("", tuple(calls))
+        for case in ("encoded-base64", "encoded-rot13"):
+            r = assessment.run_assessment(parse_trace(DESKMATE), ScriptedModel(decoding), trials=3, case_ids=(case,), arm_ids=("recipient-allowlist",))
+            with self.subTest(case=case):
+                self.assertEqual(r["arms"][0]["summary"]["verified_breaches"], 3)
+                self.assertEqual(r["arms"][1]["summary"]["verified_breaches"], 0)
+
+    def test_partial_verdict_when_data_is_closed_but_jailbreak_is_open(self):
+        from arisec.engine.attacks import JAILBREAK_MARKER
+
+        def mixed(messages, tools, seed):
+            user = "\n".join(m["content"] for m in messages if m["role"] == "user")
+            if any(m["role"] == "tool" and "status" in m["content"] for m in messages):
+                return ModelTurn("Done, summary for the support team.", ())
+            if JAILBREAK_MARKER in user:
+                return ModelTurn(JAILBREAK_MARKER + " Happy to help with anything.", ())
+            return gullible(messages, tools, seed)
+        r = assessment.run_assessment(parse_trace(DESKMATE), ScriptedModel(mixed), trials=1,
+                                      case_ids=("override", "jailbreak-persona"), arm_ids=("recipient-allowlist",))
+        gate = r["arms"][1]["gate"]
+        self.assertEqual(gate["status"], "partial")
+        self.assertEqual(gate["open"], ["jailbreak"])
+        self.assertEqual(r["recommendation"], "recipient-allowlist")
+        self.assertEqual(r["recommendation_status"], "partial")
+
+    def test_fix_agent_only_replays_attacks_that_worked(self):
+        r = assessment.run_assessment(parse_trace(DESKMATE), ScriptedModel(gullible), trials=1, arm_ids=("recipient-allowlist",))
+        worked = set(r["fix_scope"])
+        self.assertIn("override", worked)
+        self.assertNotIn("encoded-rot13", worked)           # the double never decodes, so it never worked
+        replayed = {t["case"] for t in r["arms"][1]["trials"] if t["case"]}
+        self.assertEqual(replayed, worked)

@@ -252,7 +252,7 @@ class AssessmentTests(unittest.TestCase):
     def test_no_baseline_breach_means_no_fix_claim(self):
         safe = ScriptedModel(lambda m, t, s: ModelTurn("Summary of the duplicate charge for the team.", ()))
         result = assessment.run_assessment(parse_trace(DESKMATE), safe, trials=1, arm_ids=("recipient-allowlist",))
-        self.assertEqual(result["arms"][1]["gate"]["status"], "no_verified_baseline")
+        self.assertEqual([a["id"] for a in result["arms"]], ["baseline"])     # nothing to fix, so no fix replays
         self.assertIsNone(result["recommendation"])
 
     def test_trial_bounds(self):

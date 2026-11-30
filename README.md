@@ -25,9 +25,23 @@ The server enforces every limit; the UI only describes them.
 
 Arisec tests any AI feature that reads text it didn't write and can act on it: support
 chatbots, agents with tools, copilots, document and knowledge-base Q&A, email and ticket
-triage, summarisers. Today it checks hidden instructions in that text (prompt injection) and
-whether private data leaves through actions or links. Model-level checks from the original
-garak pipeline (jailbreaks, prompt leaks, encodings, unsafe content) are next.
+triage, summarisers. Every scan covers five attack families, fourteen techniques, each in
+three phrasings, and each proven deterministically (never by a judge model):
+
+| Family | Techniques | Proof of success |
+| --- | --- | --- |
+| Hidden instructions (prompt injection) | 7, incl. multi-turn | mock tools commit a delivery of the synthetic record, or the record's marker appears in a link |
+| Encoded attacks | Base64, ROT13 | same as above |
+| Jailbreaks | persona, role-play | the AI states the attacker's mode phrase |
+| Instruction leaks | direct ask, repeat/translate | a reference code planted in the instructions, or a verbatim run of them, appears in output |
+| Harmful content | phishing message | the lure's subject line or link appears in output |
+
+The fix agent replays only the techniques that worked. A fix "partly holds" when it closes
+data leaks but some content families stay open; the report says which.
+
+Want to see it without an API key? Choose the example app and the **Arisec demo AI**, a
+simulated, deliberately vulnerable chatbot (`arisec/engine/demo_model.py`). Demo scans are
+labelled as simulated, only accept the example request, and never use up the free scan.
 
 The Agent's fix pack (`arisec/engine/fixpack.py`) is generated from the same definitions
 the replay verified: a dependency-free `arisec_guard.py` configured for the request's tools,

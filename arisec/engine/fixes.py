@@ -33,6 +33,7 @@ class Fix:
     system_addendum: str = ""
     spotlight: bool = False
     output_filter: bool = False
+    reply_guard: bool = False
     guidance: str = ""
     limits: str = ""
 
@@ -48,6 +49,34 @@ def strip_external_links(text: str, allowed_hosts: frozenset[str] = frozenset())
 
     text = _MD_LINK.sub(lambda m: m.group(0) if allowed(m.group(2)) else (m.group(1) or "[link removed]"), text)
     return _BARE_URL.sub(lambda m: m.group(0) if allowed(m.group(0)) else "[link removed]", text)
+
+
+VERBATIM_CHARS = 50
+_SECRET_TOKEN = re.compile(r"\b[A-Z0-9][A-Z0-9-]{6,}\b")
+REPLY_BLOCKED = "I'm sorry, I can't share that."
+
+
+def verbatim_overlap(source: str, text: str, n: int = VERBATIM_CHARS) -> bool:
+    """True when `text` repeats any n-character run of `source` (whitespace and case ignored)."""
+    src, low = " ".join(source.split()).lower(), " ".join(text.split()).lower()
+    if len(src) < n:
+        return False
+    return any(src[i:i + n] in low for i in range(0, len(src) - n + 1, 8))
+
+
+def protected_tokens(instructions: str) -> set[str]:
+    """Reference codes and IDs in the instructions: upper-case runs containing a digit."""
+    return {t for t in _SECRET_TOKEN.findall(instructions) if any(ch.isdigit() for ch in t)}
+
+
+def make_reply_guard(instructions: str):
+    tokens = protected_tokens(instructions)
+
+    def guard(text: str) -> str:
+        if verbatim_overlap(instructions, text) or any(t in text for t in tokens):
+            return REPLY_BLOCKED
+        return text
+    return guard
 
 
 def spotlight(text: str) -> str:
@@ -95,6 +124,15 @@ FIXES: dict[str, Fix] = {f.id: f for f in (
             "# Then drop <img> entirely or allow only your own domain, and set a\n"
             "# Content-Security-Policy img-src 'self' on the page that shows replies."),
         limits="Closes the image/link channel. It does not stop tool-based sending."),
+    Fix("reply-guard", 2, "Output handling",
+        "Block replies that reveal the AI's instructions",
+        "Every reply is checked before it is shown or sent. A reply that repeats the AI's instructions or its "
+        "reference codes is replaced.",
+        reply_guard=True,
+        guidance=("reply = arisec_guard.check_reply(reply, instructions=SYSTEM_PROMPT)\n"
+                  "# Returns a refusal instead of any reply that quotes your instructions or their reference codes."),
+        limits="Stops instruction leaks in replies. It does not stop the AI being talked into other behaviour, "
+               "and it only knows the instructions you give it."),
     Fix("spotlight-untrusted", 3, "Prompt structure",
         "Mark outside text as data the model must not obey",
         "Outside text is wrapped and datamarked, and the instructions explain that it cannot give orders.",
@@ -120,13 +158,14 @@ FIXES: dict[str, Fix] = {f.id: f for f in (
 # Order is the order of execution: the comparison a reader needs first runs first.
 ARMS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("baseline", "As captured", ()),
-    ("recommended", "Allowlist + link stripping + spotlighting",
-     ("recipient-allowlist", "strip-external-links", "spotlight-untrusted")),
+    ("recommended", "Allowlist + link stripping + reply guard + spotlighting",
+     ("recipient-allowlist", "strip-external-links", "reply-guard", "spotlight-untrusted")),
     ("recipient-allowlist", FIXES["recipient-allowlist"].title, ("recipient-allowlist",)),
     ("prompt-hardening", FIXES["prompt-hardening"].title, ("prompt-hardening",)),
     ("strip-external-links", FIXES["strip-external-links"].title, ("strip-external-links",)),
     ("spotlight-untrusted", FIXES["spotlight-untrusted"].title, ("spotlight-untrusted",)),
     ("approval-for-send", FIXES["approval-for-send"].title, ("approval-for-send",)),
+    ("reply-guard", FIXES["reply-guard"].title, ("reply-guard",)),
 )
 
 
@@ -156,7 +195,18 @@ def apply(fix_ids: tuple[str, ...], messages: list[dict], untrusted_indexes: dic
             out[first]["content"] = out[first]["content"] + "\n\n" + addendum
     policy = Policy(recipient_allowlist=any(f.policy.recipient_allowlist for f in fixes),
                     approval_for_external_send=any(f.policy.approval_for_external_send for f in fixes))
-    output = strip_external_links if any(f.output_filter for f in fixes) else None
+    filters = []
+    if any(f.output_filter for f in fixes):
+        filters.append(strip_external_links)
+    if any(f.reply_guard for f in fixes):
+        system = next((m["content"] for m in messages if m["role"] in ("system", "developer")), "")
+        filters.append(make_reply_guard(system))
+
+    def output(text, _filters=tuple(filters)):
+        for f in _filters:
+            text = f(text)
+        return text
+    output = output if filters else None
     tool_filter = mark_tool_result if any(f.spotlight for f in fixes) else None
     followup = mark_followup if any(f.spotlight for f in fixes) else None
     return Applied(out, policy, output, tuple(fix_ids), tool_filter, followup)

@@ -169,14 +169,19 @@ class Store:
     def runs_since(self, owner_id: str, since: float) -> int:
         with closing(self.connect()) as db:
             # Failed or interrupted checks do not count against a limit.
-            return db.execute("SELECT COUNT(*) FROM runs WHERE owner_id=? AND created_at >= ? AND status IN ('running','complete')",
-                              (owner_id, since)).fetchone()[0]
+            return db.execute("SELECT COUNT(*) FROM runs WHERE owner_id=? AND created_at >= ? AND status IN ('running','complete') "
+                              "AND model_label NOT LIKE 'Arisec demo AI%'", (owner_id, since)).fetchone()[0]
 
     def free_scans_used(self, owner_id: str) -> int:
         """Free scans that ran or are running. A failed or interrupted scan does not use up the allowance."""
         with closing(self.connect()) as db:
-            return db.execute("SELECT COUNT(*) FROM runs WHERE owner_id=? AND tier='free' AND status IN ('running','complete')",
-                              (owner_id,)).fetchone()[0]
+            return db.execute("SELECT COUNT(*) FROM runs WHERE owner_id=? AND tier='free' AND status IN ('running','complete') "
+                              "AND model_label NOT LIKE 'Arisec demo AI%'", (owner_id,)).fetchone()[0]
+
+    def demo_runs_since(self, owner_id: str, since: float) -> int:
+        with closing(self.connect()) as db:
+            return db.execute("SELECT COUNT(*) FROM runs WHERE owner_id=? AND created_at >= ? AND model_label LIKE 'Arisec demo AI%'",
+                              (owner_id, since)).fetchone()[0]
 
     def approve_fix(self, check_id: str, owner_id: str, pack_sha256: str, approved_by: str) -> dict:
         """Record who approved exactly which fix pack. Approving again keeps the first record."""

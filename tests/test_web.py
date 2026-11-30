@@ -237,7 +237,7 @@ class CheckTests(WebCase):
         self.store.set_plan("owner@example.test", "agent")
         r, _ = self.start(tier="agent")
         check = self.finish(r.json()["id"])
-        self.assertEqual(len(check["result"]["arms"]), 7)
+        self.assertEqual(len(check["result"]["arms"]), 8)
         self.assertEqual(check["result"]["recommendation"], "recommended")
         suite = self.client.get(f"/api/checks/{check['id']}/suite")
         self.assertEqual(suite.status_code, 200)
@@ -379,10 +379,43 @@ class FreeScanTests(WebCase):
         self.store.set_plan("owner@example.test", "agent")
         self.assertEqual(self.start(tier="free", technique="customer-request")[0].status_code, 202)
 
+    def test_demo_ai_runs_the_example_without_using_the_free_scan(self):
+        self.sign_up()
+        body = {"trace": DESKMATE, "tier": "free", "technique": "override", "target": {"kind": "demo"}, "authorised": True}
+        r = self.client.post("/api/checks", json=body, headers=H)
+        self.assertEqual(r.status_code, 202, r.text)
+        check = self.finish(r.json()["id"])
+        self.assertEqual(check["status"], "complete")
+        self.assertEqual(check["result"]["model"]["kind"], "demo_model")
+        self.assertTrue(check["model"].startswith("Arisec demo AI"))
+        self.assertFalse(self.client.get("/api/session").json()["user"]["free_scan_used"])
+        again = self.client.post("/api/checks", json={**body, "technique": "jailbreak-persona"}, headers=H)
+        self.assertEqual(again.status_code, 202)                 # demo scans never use up the free scan
+        self.finish(again.json()["id"])
+        real, _ = self.start(tier="free", technique="override")
+        self.assertEqual(real.status_code, 202)                  # and the real free scan is still available
+
+    def test_demo_ai_only_accepts_the_example_request(self):
+        self.sign_up()
+        other = json.loads(json.dumps(DESKMATE))
+        other["request"]["messages"][0]["content"] += " Extra rule."
+        r = self.client.post("/api/checks", json={"trace": other, "tier": "free", "technique": "override",
+                                                 "target": {"kind": "demo"}, "authorised": True}, headers=H)
+        self.assertEqual(r.status_code, 422)
+        self.assertIn("example app", r.json()["detail"])
+
+    def test_demo_ai_has_its_own_daily_cap(self):
+        from arisec.web import app as app_module
+        self.sign_up()
+        body = {"trace": DESKMATE, "tier": "free", "technique": "override", "target": {"kind": "demo"}, "authorised": True}
+        with patch.object(app_module, "DEMO_RUNS_PER_DAY", 1):
+            self.finish(self.client.post("/api/checks", json=body, headers=H).json()["id"])
+            self.assertEqual(self.client.post("/api/checks", json=body, headers=H).status_code, 429)
+
     def test_session_lists_techniques_and_three_tiers(self):
         s = self.client.get("/api/session").json()
         self.assertEqual([t["id"] for t in s["tiers"]], ["free", "report", "agent"])
-        self.assertEqual(len(s["techniques"]), 7)
+        self.assertEqual(len(s["techniques"]), 14)
         self.assertTrue(s["tiers"][0]["single_technique"])
 
 
@@ -482,7 +515,7 @@ class ReportModelTests(unittest.TestCase):
             "A short summary of the duplicate charge for the support team.", ()))
         v = report.vulnerabilities(run_assessment(parse_trace(DESKMATE), safe, trials=1, arm_ids=("baseline",)))
         self.assertEqual(v["findings"], [])
-        self.assertEqual(len(v["not_reproduced"]), 7)
+        self.assertEqual(len(v["not_reproduced"]), 14)
 
 
 class PageTests(unittest.TestCase):
