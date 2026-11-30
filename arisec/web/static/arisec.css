@@ -408,3 +408,29 @@ hr.rule { border: 0; border-top: 1px solid var(--border); margin: 4px 0; width: 
 .scene-head .faint { overflow-wrap: anywhere; }
 .price-card .check-list { flex: 1; }
 .auth-card form .btn.lg { align-self: stretch; }
+.fix-proof { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; padding-top: 6px; }
+.fix-proof strong { font-size: 15px; }
+.proof-bad { color: var(--critical); } .proof-good { color: var(--pass); }
+@media (max-width: 760px) { .fix-proof { grid-template-columns: 1fr; } }
+.review-steps { list-style: none; margin: 0; padding: 0; display: flex; gap: 8px; flex-wrap: wrap; }
+.review-steps li { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-3); padding: 4px 12px 4px 4px; border: 1px solid var(--border); border-radius: 999px; }
+.review-steps li b { width: 20px; height: 20px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px; background: var(--subtle); border: 1px solid var(--border); }
+.review-steps li.active { color: var(--text); border-color: var(--primary); }
+.review-steps li.active b { background: var(--primary); color: var(--primary-text); border-color: var(--primary); }
+.review-steps li.done b { background: var(--pass-bg); color: var(--pass); border-color: var(--pass-border); }
+pre.fix-code { max-height: 420px; overflow: auto; }
+.audience { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; list-style: none; padding: 0; margin: 4px 0 0; }
+.audience li { font-size: 13px; color: var(--text-2); border: 1px solid var(--border); background: var(--panel); border-radius: 999px; padding: 4px 12px; }
+.flow3 { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
+.scenario-card { background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-l); box-shadow: var(--shadow-l); padding: 18px; display: flex; flex-direction: column; gap: 10px; }
+.scenario-card .step-label { font-size: 12px; font-weight: 600; color: var(--text-3); }
+.scenario-card .said { font-size: 14.5px; }
+.action-list { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.action-list li { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; padding: 8px 10px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--subtle); }
+.action-list li.bad { background: var(--critical-bg); border-color: var(--critical-border); }
+.action-list li .icon { margin-top: 2px; }
+.action-list li.ok .icon { color: var(--pass); } .action-list li.bad .icon { color: var(--critical); }
+.scenario-switch { margin-bottom: 14px; }
+.coverage { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.coverage .panel-body { display: flex; flex-direction: column; gap: 12px; }
+@media (max-width: 760px) { .coverage { grid-template-columns: 1fr; } }

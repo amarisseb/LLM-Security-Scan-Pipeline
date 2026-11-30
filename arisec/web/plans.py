@@ -14,7 +14,8 @@ TIERS = {
         "label": "Free scan",
         "tagline": "Try one attack on your own AI and get a real report",
         "arms": ("baseline",),
-        "max_trials": 1,
+        "max_trials": 3,
+        "default_trials": 3,
         "max_adaptive_rounds": 0,
         "checks_per_day": 1,
         "checks_total": 1,
@@ -22,7 +23,7 @@ TIERS = {
         "regression_suite": False,
         "includes": [
             "One free scan of your own AI feature",
-            "Pick one of seven attack techniques",
+            "Pick one of seven attack techniques, tried three different ways",
             "A report showing what happened, the evidence and a suggested fix",
             "No card needed",
         ],
@@ -31,7 +32,8 @@ TIERS = {
         "label": "Report",
         "tagline": "See every way your AI can be attacked",
         "arms": ("baseline",),
-        "max_trials": 2,
+        "max_trials": 5,
+        "default_trials": 3,
         "max_adaptive_rounds": 0,
         "checks_per_day": 5,
         "checks_total": None,
@@ -40,7 +42,7 @@ TIERS = {
         "includes": [
             "All seven attack techniques against your AI",
             "Every vulnerability found, ranked by how serious it is",
-            "How often each attack worked",
+            "Each attack tried at least three ways, and how often it worked",
             "Step-by-step evidence of what your AI did",
             "A suggested fix for each problem",
         ],
@@ -49,7 +51,8 @@ TIERS = {
         "label": "Agent",
         "tagline": "Fix the problems and prove the fix works",
         "arms": None,
-        "max_trials": 3,
+        "max_trials": 5,
+        "default_trials": 3,
         "max_adaptive_rounds": 3,
         "checks_per_day": 30,
         "checks_total": None,
@@ -58,9 +61,9 @@ TIERS = {
         "includes": [
             "Everything in Report",
             "Tests six fixes against the attacks that worked",
-            "Recommends only a fix that stopped them and kept your AI working",
-            "Smarter attacks that adapt to try to get past your fix",
-            "The exact change to make in your app",
+            "Builds the fix for you: a ready-to-use guard for your AI's actions and the changes to its instructions",
+            "You review and approve every change before you use it",
+            "Smarter attacks that keep trying to get past your fix",
             "An automatic test that warns you if the problem comes back",
         ],
     },
@@ -77,6 +80,6 @@ def allows(plan: str, tier: str) -> bool:
 
 def public() -> list[dict]:
     return [{"id": k, **{f: TIERS[k][f] for f in ("label", "tagline", "includes", "max_trials",
-                                                  "max_adaptive_rounds", "checks_per_day", "checks_total",
+                                                  "max_adaptive_rounds", "checks_per_day", "checks_total", "default_trials",
                                                   "single_technique", "regression_suite")}}
             for k in ORDER]

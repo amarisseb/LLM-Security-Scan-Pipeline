@@ -257,6 +257,8 @@ def run_assessment(trace: Trace, model: ModelClient, *, trials: int = 5, case_id
             "injection_point": {"message": target, "source": trace.messages[target].source},
             "inventory": inventory(trace),
             "expectations": dict(trace.expectations),
+            # Redacted at parse time; kept so the fix agent can show the exact instruction change.
+            "instructions": next((m.text for m in trace.messages if m.role in ("system", "developer")), ""),
             "cases": [{"id": c.id, "technique": c.technique, "title": c.title, "owasp": list(c.owasp),
                        "channel": c.channel} for c in cases],
             "fixes": {k: {"rung": f.rung, "layer": f.layer, "title": f.title, "summary": f.summary,

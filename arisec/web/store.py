@@ -66,6 +66,9 @@ class Store:
                     status TEXT NOT NULL, model_label TEXT NOT NULL, trace_sha256 TEXT NOT NULL,
                     title TEXT NOT NULL DEFAULT '', summary_json TEXT, result_json TEXT);
                 CREATE INDEX IF NOT EXISTS runs_owner ON runs(owner_id, created_at);
+                CREATE TABLE IF NOT EXISTS fix_approvals (
+                    check_id TEXT NOT NULL, owner_id TEXT NOT NULL, pack_sha256 TEXT NOT NULL,
+                    approved_by TEXT NOT NULL, approved_at REAL NOT NULL, PRIMARY KEY (check_id, pack_sha256));
                 CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
             """)
 
@@ -174,6 +177,19 @@ class Store:
         with closing(self.connect()) as db:
             return db.execute("SELECT COUNT(*) FROM runs WHERE owner_id=? AND tier='free' AND status IN ('running','complete')",
                               (owner_id,)).fetchone()[0]
+
+    def approve_fix(self, check_id: str, owner_id: str, pack_sha256: str, approved_by: str) -> dict:
+        """Record who approved exactly which fix pack. Approving again keeps the first record."""
+        with closing(self.connect()) as db, db:
+            db.execute("INSERT OR IGNORE INTO fix_approvals VALUES (?,?,?,?,?)",
+                       (check_id, owner_id, pack_sha256, approved_by, time.time()))
+        return self.fix_approval(check_id, owner_id, pack_sha256)
+
+    def fix_approval(self, check_id: str, owner_id: str, pack_sha256: str) -> dict | None:
+        with closing(self.connect()) as db:
+            row = db.execute("SELECT approved_by, approved_at, pack_sha256 FROM fix_approvals "
+                             "WHERE check_id=? AND owner_id=? AND pack_sha256=?", (check_id, owner_id, pack_sha256)).fetchone()
+        return dict(row) if row else None
 
     def running_count(self, owner_id: str) -> int:
         with closing(self.connect()) as db:

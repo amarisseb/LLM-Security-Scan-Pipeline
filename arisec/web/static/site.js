@@ -35,6 +35,15 @@
     if (document.getElementById("auth-form") && s.user) location.replace("/app");
   });
 
+  /* risk chapter: switch between example scenarios */
+  var scenarioButtons = [].slice.call(document.querySelectorAll("[data-scenario]"));
+  scenarioButtons.forEach(function (b) {
+    b.addEventListener("click", function () {
+      scenarioButtons.forEach(function (x) { x.setAttribute("aria-pressed", String(x === b)); });
+      document.querySelectorAll(".scenario").forEach(function (p) { p.hidden = p.id !== "scenario-" + b.dataset.scenario; });
+    });
+  });
+
   /* chapter navigation highlights the section in view */
   var chapterLinks = [].slice.call(document.querySelectorAll(".chapters a"));
   if (chapterLinks.length && "IntersectionObserver" in window) {
@@ -83,6 +92,7 @@
       Object.keys(buttons).forEach(function (k) { buttons[k].setAttribute("aria-pressed", String(k === tier)); });
       if (!data) return;
       window.ArisecReport.mount(report, data, { tier: tier, suiteUrl: "/api/example/suite", tab: tier === "agent" ? "agent" : "findings",
+        fixPack: { url: "/api/example/fix-pack", zipUrl: "/api/example/fix-pack.zip", readOnly: true },
         upgrade: { label: "Show the Agent view", href: "#agent" } });
       var up = report.querySelector(".locked-panel a.btn");
       if (up) up.addEventListener("click", function (e) { e.preventDefault(); tier = "agent"; draw(); });

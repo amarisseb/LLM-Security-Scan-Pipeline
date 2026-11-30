@@ -16,7 +16,7 @@ from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, StrictInt, ValidationError
 
@@ -24,6 +24,7 @@ from ..engine.adaptive import MAX_ROUNDS
 from ..engine.attacks import CASES
 from ..engine.inventory import inventory
 from ..engine.models import REPLAY_PROVIDERS, local_lab_client, provider_client
+from ..engine import fixpack
 from ..engine.regression import SuiteError, export_suite
 from ..engine.trace import TraceError, parse_trace
 from . import plans, report
@@ -59,7 +60,7 @@ class _Check(BaseModel):
     tier: Literal["free", "report", "agent"]
     technique: str | None = Field(None, max_length=40)
     target: _Target
-    trials: StrictInt = Field(1, ge=1, le=3)
+    trials: StrictInt = Field(3, ge=1, le=5)
     adaptive_rounds: StrictInt = Field(0, ge=0, le=MAX_ROUNDS)
     attacker: Literal["target", "local_lab"] = "target"
     title: str = Field("", max_length=120)
@@ -296,7 +297,68 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
             raise HTTPException(409, "This check has no completed result to export.")
         return _suite(json.loads(row["result_json"]), f"arisec-suite-{check_id[:8]}.json")
 
+    # --- fix pack: built by the agent, reviewed and approved by a person -----------
+    class _Approval(BaseModel):
+        model_config = ConfigDict(extra="forbid")
+        sha256: str = Field(min_length=64, max_length=64)
+        reviewed: StrictBool
+
+    def _agent_pack(request: Request, check_id: str):
+        u = user(request)
+        row = _owned(request, check_id)
+        if row["tier"] != "agent" or not plans.allows(u["plan"], "agent"):
+            raise HTTPException(402, "The fix agent is part of the Agent plan.")
+        if row["status"] != "complete":
+            raise HTTPException(409, "This scan has not finished yet.")
+        try:
+            pack = fixpack.build(json.loads(row["result_json"]))
+        except fixpack.FixPackError as exc:
+            raise HTTPException(409, str(exc)) from None
+        return u, pack
+
+    @app.get("/api/checks/{check_id}/fix-pack")
+    def get_fix_pack(check_id: str, request: Request):
+        u, pack = _agent_pack(request, check_id)
+        return {**pack, "approval": store.fix_approval(check_id, u["id"], pack["sha256"])}
+
+    @app.post("/api/checks/{check_id}/fix-pack/approve")
+    async def approve_fix_pack(check_id: str, request: Request):
+        body = await parse(request, _Approval)
+        u, pack = _agent_pack(request, check_id)
+        if body.reviewed is not True:
+            raise HTTPException(422, "Confirm you have reviewed the changes.")
+        if body.sha256 != pack["sha256"]:
+            raise HTTPException(409, "The fix changed since you reviewed it. Review it again.")
+        return {"approval": store.approve_fix(check_id, u["id"], pack["sha256"], u["email"])}
+
+    @app.get("/api/checks/{check_id}/fix-pack.zip")
+    def download_fix_pack(check_id: str, request: Request):
+        u, pack = _agent_pack(request, check_id)
+        if not store.fix_approval(check_id, u["id"], pack["sha256"]):
+            raise HTTPException(403, "Review and approve the fix before downloading it.")
+        return Response(fixpack.to_zip(pack), media_type="application/zip",
+                        headers={"Content-Disposition": f'attachment; filename="arisec-fix-{check_id[:8]}.zip"'})
+
     # --- public example -------------------------------------------------------
+    def _example_pack():
+        if not EXAMPLE_RESULT.is_file():
+            raise HTTPException(404, "The example is not available on this installation.")
+        result = json.loads(EXAMPLE_RESULT.read_text(encoding="utf-8"))
+        instructions = result.get("instructions") or json.loads(EXAMPLE_TRACE.read_text(encoding="utf-8"))["request"]["messages"][0]["content"]
+        try:
+            return fixpack.build(result, instructions)
+        except fixpack.FixPackError as exc:
+            raise HTTPException(409, str(exc)) from None
+
+    @app.get("/api/example/fix-pack")
+    def example_fix_pack():
+        return {**_example_pack(), "approval": None, "example": True}
+
+    @app.get("/api/example/fix-pack.zip")
+    def example_fix_pack_zip():
+        return Response(fixpack.to_zip(_example_pack()), media_type="application/zip",
+                        headers={"Content-Disposition": 'attachment; filename="arisec-fix-deskmate-example.zip"'})
+
     @app.get("/api/example")
     def example():
         if not EXAMPLE_RESULT.is_file():

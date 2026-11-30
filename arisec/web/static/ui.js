@@ -98,7 +98,7 @@
     var bar = el("span", "bar"), fill = el("i");
     fill.style.width = (n ? Math.round(100 * k / n) : 0) + "%";
     bar.appendChild(fill);
-    return add(el("span", "rate"), bar, el("span", "", k + "/" + n));
+    return add(el("span", "rate"), bar, el("span", "", k + " of " + n));
   }
   function ago(ts) {
     var s = Math.max(0, Date.now() / 1000 - ts);
@@ -114,7 +114,7 @@
     if (total !== undefined && total > sum) parts.push(["pass", total - sum]);
     var all = sum + (total !== undefined && total > sum ? total - sum : 0) || 1;
     parts.forEach(function (p) { var i = el("i", p[0]); i.style.width = (100 * p[1] / all) + "%"; bar.appendChild(i); });
-    parts.forEach(function (p) { legend.appendChild(add(el("span"), el("i", p[0]), (p[0] === "pass" ? "Held" : SEV_LABEL[p[0]]) + " " + p[1])); });
+    parts.forEach(function (p) { legend.appendChild(add(el("span"), el("i", p[0]), (p[0] === "pass" ? "Resisted" : SEV_LABEL[p[0]]) + " " + p[1])); });
     return add(el("div", "stack"), bar, legend);
   }
 

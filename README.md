@@ -1,6 +1,6 @@
 # Arisec
 
-**Find out what your AI agent will do for an attacker. Then fix it.**
+**Find out if the AI in your product can be tricked into leaking data or doing things it shouldn't. Then fix it.**
 
 Arisec takes one request your application sends to its model (system prompt,
 conversation, tool definitions), hides attacks in the parts outsiders control,
@@ -12,15 +12,27 @@ proven by what Arisec's mock tools delivered, not by what the model said.
 | | Free scan | Report | Agent |
 | --- | --- | --- | --- |
 | Scans | One, ever (a failed scan does not use it up) | Up to 5 a day | Up to 30 a day |
-| Attack techniques | One of seven, your choice | All seven, including multi-turn | All seven, plus adaptive rewrites |
+| Attack techniques | One of seven, your choice, tried three ways | All seven, including multi-turn | All seven, plus adaptive rewrites |
 | Vulnerability report with evidence and a suggested fix | ✓ | ✓ | ✓ |
-| Success rates with 95% ranges | single run | up to 2 runs per technique | up to 3 runs per technique |
-| Fix agent: six fixes replayed, only one that held is recommended | | | ✓ |
+| Attempts per technique (three phrasings each) | 3 | 3 by default, up to 5 | 3 by default, up to 5 |
+| Fix agent: six fixes replayed, only one that held is kept | | | ✓ |
+| Fix pack built for you (guard module, instruction diff, steps), reviewed and approved before download | | | ✓ |
 | Regression suite for CI | | | ✓ |
 
 New accounts start on the free plan. Report and Agent are granted by an operator
 (`tools/arisec_admin.py grant <email> report|agent`), never from inside the app.
 The server enforces every limit; the UI only describes them.
+
+Arisec tests any AI feature that reads text it didn't write and can act on it: support
+chatbots, agents with tools, copilots, document and knowledge-base Q&A, email and ticket
+triage, summarisers. Today it checks hidden instructions in that text (prompt injection) and
+whether private data leaves through actions or links. Model-level checks from the original
+garak pipeline (jailbreaks, prompt leaks, encodings, unsafe content) are next.
+
+The Agent's fix pack (`arisec/engine/fixpack.py`) is generated from the same definitions
+the replay verified: a dependency-free `arisec_guard.py` configured for the request's tools,
+the exact change to the AI's instructions as a diff, and `APPLY.md`. A person must approve the
+exact pack (recorded by SHA-256 with who and when) before it can be downloaded.
 
 The landing page walks a first-time visitor through the risk (a hidden
 instruction in a customer email), how a scan works, a real example report, the

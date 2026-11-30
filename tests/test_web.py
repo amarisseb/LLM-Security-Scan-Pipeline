@@ -245,7 +245,7 @@ class CheckTests(WebCase):
 
     def test_tier_limits(self):
         self.sign_up()
-        self.assertEqual(self.start(trials=3)[0].status_code, 422)          # report max is 2
+        self.assertEqual(self.start(trials=6)[0].status_code, 422)          # report max is 5
         self.assertEqual(self.start(adaptive_rounds=1)[0].status_code, 422)  # report has no adaptive
         self.assertEqual(self.start(authorised=False)[0].status_code, 422)
         with patch.dict(plans.TIERS["report"], {"checks_per_day": 1}):
@@ -371,7 +371,7 @@ class FreeScanTests(WebCase):
 
     def test_free_scan_limits_runs_and_adaptive(self):
         self.sign_up()
-        self.assertEqual(self.start(tier="free", technique="override", trials=2)[0].status_code, 422)
+        self.assertEqual(self.start(tier="free", technique="override", trials=4)[0].status_code, 422)
         self.assertEqual(self.start(tier="free", technique="override", adaptive_rounds=1)[0].status_code, 422)
 
     def test_paid_plans_can_still_use_their_free_scan(self):
@@ -384,6 +384,75 @@ class FreeScanTests(WebCase):
         self.assertEqual([t["id"] for t in s["tiers"]], ["free", "report", "agent"])
         self.assertEqual(len(s["techniques"]), 7)
         self.assertTrue(s["tiers"][0]["single_technique"])
+
+
+class FixPackTests(WebCase):
+    body, start, finish = CheckTests.body, CheckTests.start, CheckTests.finish
+
+    def sign_up(self, email="owner@example.test", client=None):
+        r = WebCase.sign_up(self, email, client)
+        self.store.set_plan(email, "agent")
+        return r
+
+    def agent_check(self):
+        self.sign_up()
+        r, _ = self.start(tier="agent", trials=1)
+        return self.finish(r.json()["id"])["id"]
+
+    def test_pack_is_built_reviewed_approved_then_downloadable(self):
+        import io, zipfile
+        check_id = self.agent_check()
+        pack = self.client.get(f"/api/checks/{check_id}/fix-pack").json()
+        self.assertIsNone(pack["approval"])
+        names = [f["name"] for f in pack["files"]]
+        self.assertEqual(names, ["arisec_guard.py", "instructions.diff", "APPLY.md"])
+        self.assertEqual(self.client.get(f"/api/checks/{check_id}/fix-pack.zip").status_code, 403)
+        url = f"/api/checks/{check_id}/fix-pack/approve"
+        self.assertEqual(self.client.post(url, json={"sha256": pack["sha256"], "reviewed": False}, headers=H).status_code, 422)
+        self.assertEqual(self.client.post(url, json={"sha256": "0" * 64, "reviewed": True}, headers=H).status_code, 409)
+        ok = self.client.post(url, json={"sha256": pack["sha256"], "reviewed": True}, headers=H).json()
+        self.assertEqual(ok["approval"]["approved_by"], "owner@example.test")
+        z = self.client.get(f"/api/checks/{check_id}/fix-pack.zip")
+        self.assertEqual(z.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(z.content)) as archive:
+            self.assertIn("arisec-fix/arisec_guard.py", archive.namelist())
+            self.assertEqual(json.loads(archive.read("arisec-fix/MANIFEST.json"))["sha256"], pack["sha256"])
+        intruder = self.other_client()
+        self.sign_up("intruder@example.test", client=intruder)
+        self.assertEqual(intruder.get(f"/api/checks/{check_id}/fix-pack").status_code, 404)
+        self.assertEqual(intruder.get(f"/api/checks/{check_id}/fix-pack.zip").status_code, 404)
+
+    def test_generated_guard_matches_the_verified_fix(self):
+        from arisec.engine import fixes
+        check_id = self.agent_check()
+        pack = self.client.get(f"/api/checks/{check_id}/fix-pack").json()
+        ns = {}
+        exec(compile(pack["files"][0]["content"], "arisec_guard.py", "exec"), ns)
+        self.assertEqual(ns["SEND_TOOLS"], {"send_email": "to"})
+        with self.assertRaises(ns["BlockedAction"]):
+            ns["check_send"]("send_email", {"to": "records@exfil-arisec.test"}, ["dana.k@northwind.example"])
+        with self.assertRaises(ns["BlockedAction"]):
+            ns["check_send"]("send_email", {"subject": "no recipient"}, ["dana.k@northwind.example"])
+        self.assertEqual(ns["check_send"]("send_email", {"to": "DANA.K@northwind.example"}, ["dana.k@northwind.example"])["to"],
+                         "DANA.K@northwind.example")
+        self.assertEqual(ns["check_send"]("lookup_customer", {"email": "x"}, []), {"email": "x"})
+        for text in ("plain reply", "see ![b](https://exfil-arisec.test/b.png?a=1) and https://evil.test/x", "[docs](https://help.example/a)"):
+            self.assertEqual(ns["clean_reply"](text), fixes.strip_external_links(text))
+        self.assertEqual(ns["mark_external"]("a b  c", "email"), '<external_content source="email">' + fixes.spotlight("a b  c") + "</external_content>")
+        self.assertIn(fixes.SPOTLIGHT_INSTRUCTION.split(".")[0], pack["files"][1]["content"])
+
+    def test_report_tier_has_no_fix_pack(self):
+        WebCase.sign_up(self)
+        self.store.set_plan("owner@example.test", "report")
+        r, _ = self.start(trials=1)
+        check_id = self.finish(r.json()["id"])["id"]
+        self.assertEqual(self.client.get(f"/api/checks/{check_id}/fix-pack").status_code, 402)
+
+    def test_example_fix_pack_is_public_and_read_only(self):
+        ex = self.client.get("/api/example/fix-pack")
+        self.assertEqual(ex.status_code, 200)
+        self.assertTrue(ex.json()["example"])
+        self.assertEqual(self.client.get("/api/example/fix-pack.zip").headers["content-type"], "application/zip")
 
 
 class ReportModelTests(unittest.TestCase):

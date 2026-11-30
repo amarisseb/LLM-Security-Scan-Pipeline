@@ -16,8 +16,8 @@ from ..engine.attacks import CASES
 from . import report as report_model
 
 MAX_ACTIVE = 2
-MAX_RUNS = 160
-CHECK_SECONDS = 30 * 60
+MAX_RUNS = 420
+CHECK_SECONDS = 60 * 60
 
 
 class AdmissionError(RuntimeError):
