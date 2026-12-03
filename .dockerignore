@@ -1,6 +1,7 @@
 # Only the web app and its engine go into the image.
 *
 !requirements.txt
+!constraints.txt
 !arisec/
 arisec/**/__pycache__
 arisec/**/*.pyc

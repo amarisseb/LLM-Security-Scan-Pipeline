@@ -56,13 +56,22 @@ The container runs as an unprivileged user, has a health check on `/`, and conta
 - **Privacy notice and terms.** Sign-up collects email addresses. A UK/EU-compliant privacy
   notice (who you are, what you collect, why, how long, how to delete) must be written and
   linked from the sign-in page before the preview is public.
-- **The image has not been built or run here yet.** Docker Desktop failed to start on the
-  development laptop. The same settings were tested by running the server directly (see the
-  commit message). Build the image once and run the smoke test above before pointing the
-  domain at it.
-- **Dependency review.** `requirements.txt` pins the four direct dependencies; transitive
-  packages are resolved at build time. Record the versions the tested image actually contains
-  (`pip freeze` inside the container) and review licences before launch.
+- **Licence review.** The image's exact packages are pinned in `constraints.txt` (17 packages,
+  Python 3.12.16, base image pinned by digest). Their licences have not been reviewed yet.
+- **The host itself.** The image was tested locally (below), not yet on a hosting platform
+  with a real domain and certificate. Run the smoke test in step 4 there.
+
+## What was tested locally (3 Dec 2026)
+
+The image `arisec:preview` was built and run with Docker 29.3.1 and a throwaway volume:
+
+- it refuses to start without an `https://` public origin;
+- it becomes healthy, runs as the unprivileged `arisec` user and cannot write to its own code;
+- all pages load; responses carry HSTS, the CSP and `X-Frame-Options: DENY`, with no server header;
+- sign-up sets an `HttpOnly; SameSite=Strict; Secure` session cookie;
+- a real-AI scan is refused (403) and a request from another origin is refused (403);
+- a demo scan completes and covers all five families;
+- accounts survive a container restart, and `docker stop` exits cleanly (code 0) in about 2 s.
 
 ## Stage 2: scanning customers' own AI (not started)
 
