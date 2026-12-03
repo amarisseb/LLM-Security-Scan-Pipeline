@@ -21,9 +21,11 @@
     <ul>
       <li><strong>Your account:</strong> your email address and your password. We never store the password itself, only a one-way scrypt hash of it.</li>
       <li><strong>Your sign-in session:</strong> a random session code, stored only as a hash, which expires after 7 days or when you sign out.</li>
-      <li><strong>Your scans:</strong> the name you give each scan, the request it tested, the results and report, and, on the Agent plan, a record of who approved which fix and when.</li>
+      <li><strong>Your scans:</strong> the name you give each scan, the request you upload (the instructions, messages and list of actions your app sends its AI), the results and report, and, on the Agent plan, a record of who approved which fix and when. Before anything is stored, Arisec removes API keys and hides email addresses and card numbers in the request, and replaces customer records with a fake one.</li>
+      <li><strong>Your AI provider key:</strong> used only while your scan runs, held in memory, and never stored, logged or shown again.</li>
+      <li><strong>When you accepted our terms:</strong> the version of the terms of use you agreed to and the date.</li>
     </ul>
-    <p>On this preview site, scans only use Arisec's example app and its simulated demo AI, so they contain no data of yours beyond the scan's name.</p>
+    <p>Please upload only test data. Scans of the example app with the Arisec demo AI contain no data of yours beyond the scan's name.</p>
 
     <h2>What we don't do</h2>
     <ul>
@@ -36,10 +38,11 @@
     <p>We use your data to provide your account and your scans (performing our agreement with you), and to keep the service secure and prevent abuse (our legitimate interest in running a safe service).</p>
 
     <h2>Who else handles it</h2>
-    <p>The site is hosted by Fly.io, which stores and processes the data on our behalf in its London region. Fly.io is a US company, so some processing may involve transfers to the US under its data processing terms. We don't share your data with anyone else unless the law requires it.</p>
+    <p>The site is hosted by Fly.io, which stores and processes the data on our behalf in its London region. Fly.io is a US company, so some processing may involve transfers to the US under its data processing terms.</p>
+    <p>When you scan your own AI, Arisec sends your request, with attacks added, to the AI provider you choose (OpenAI, Anthropic, Groq or Mistral) using your own key. That provider handles it under your own agreement with them. We don't share your data with anyone else unless the law requires it.</p>
 
     <h2>How long we keep it</h2>
-    <p>We keep your account and scans until you delete your account. Deleting it removes your account, scans, results, fix approvals and sessions straight away. Any backup copies are overwritten within 30 days.</p>
+    <p>Scans and their results are deleted automatically %%RETENTION_DAYS%% days after you run them. Your account is kept until you delete it. Deleting it removes your account, scans, results, fix approvals and sessions straight away. Any backup copies are overwritten within 30 days.</p>
 
     <h2>Your rights</h2>
     <p>You can ask for a copy of your data, ask us to correct it, object to how we use it, or have it erased. You can delete your account yourself at any time from the <strong>Plan</strong> page in your workspace, or contact us. If you're unhappy with how we handle your data, you can complain to the UK Information Commissioner's Office at <a href="https://ico.org.uk/make-a-complaint/">ico.org.uk</a>.</p>
@@ -52,7 +55,7 @@
   </section>
 </main>
 <footer class="site-footer"><div class="container between">
-  <span>© Arisec · Security testing for the AI in your product · <a href="/privacy">Privacy</a></span>
+  <span>© Arisec · Security testing for the AI in your product · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></span>
   <span>Scans use fake customer data and a test mail address. Results describe the AI and request tested, not a guarantee.</span>
 </div></footer>
 <script src="/static/ui.js"></script><script src="/static/site.js"></script>

@@ -96,14 +96,26 @@ The image `arisec:preview` was built and run with Docker 29.3.1 and a throwaway 
 - a demo scan completes and covers all five families;
 - accounts survive a container restart, and `docker stop` exits cleanly (code 0) in about 2 s.
 
-## Stage 2: scanning customers' own AI (not started)
+## Stage 2: scanning customers' own AI
 
-Do not turn off `ARISEC_DEMO_ONLY` until these exist and are tested:
+Real free scans are switched on by setting `ARISEC_DEMO_ONLY = "0"` in `fly.toml` and deploying.
 
-- outbound network controls so the server can reach only the supported model providers;
-- a reviewed design for handling customers' API keys beyond the current in-memory approach;
-- retention, deletion and storage location for customers' requests and results;
-- billing for the Report and Agent tiers (plans are currently granted only with
-  `tools/arisec_admin.py`);
-- abuse controls for many accounts from one source (per-site caps, sign-up verification);
-- an independent security review. A passing test suite is not an audit.
+Built and tested (3 Dec 2026):
+
+- terms of use at `/terms`; sign-up requires accepting them and records the version and time;
+- the privacy notice covers uploaded requests, provider keys (memory only) and retention;
+- finished scans are deleted automatically after `ARISEC_RETENTION_DAYS` (default 90);
+- at most 200 real-model scans a day across the whole site, 2 running at once, 5 new accounts
+  per address per hour, one free scan per account;
+- upgrade buttons email `ARISEC_CONTACT_EMAIL`; plans are granted with `arisec_admin.py grant`;
+- people can delete their own account; operators can erase one by email.
+
+Still recommended before inviting the public:
+
+- an independent security review of key handling, uploads and account isolation. A passing
+  test suite is not an audit;
+- email verification at sign-up (needs an email-sending service) to stop one person creating
+  many accounts for extra free scans;
+- outbound network controls at the host level, as defence in depth. Arisec only ever connects
+  to the four providers' fixed addresses, but the host does not yet enforce that;
+- billing, when you start charging for Report and Agent.

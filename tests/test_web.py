@@ -67,7 +67,7 @@ class WebCase(unittest.TestCase):
         self.tmp.cleanup()
 
     def sign_up(self, email="owner@example.test", client=None):
-        r = (client or self.client).post("/api/auth/signup", json={"email": email, "password": PASSWORD}, headers=H)
+        r = (client or self.client).post("/api/auth/signup", json={"email": email, "password": PASSWORD, "accept_terms": True}, headers=H)
         self.assertEqual(r.status_code, 200, r.text)
         return r
 
@@ -91,7 +91,7 @@ class BoundaryTests(WebCase):
         self.assertNotIn("strict-transport-security", self.client.get("/").headers)
 
     def test_cross_site_writes_are_blocked(self):
-        body = {"email": "x@example.test", "password": PASSWORD}
+        body = {"email": "x@example.test", "password": PASSWORD, "accept_terms": True}
         for headers in ({}, {"Origin": ORIGIN}, {"X-Arisec": "1"}, {"Origin": "https://evil.example", "X-Arisec": "1"},
                         {"Origin": "null", "X-Arisec": "1"}):
             with self.subTest(headers=headers):
@@ -160,10 +160,10 @@ class AccountTests(WebCase):
         self.assertEqual((wrong.status_code, wrong.json()), (unknown.status_code, unknown.json()))
 
     def test_weak_password_and_duplicate_email(self):
-        r = self.client.post("/api/auth/signup", json={"email": "a@example.test", "password": "short"}, headers=H)
+        r = self.client.post("/api/auth/signup", json={"email": "a@example.test", "password": "short", "accept_terms": True}, headers=H)
         self.assertEqual(r.status_code, 400)
         self.sign_up("a@example.test")
-        again = self.other_client().post("/api/auth/signup", json={"email": "A@example.test", "password": PASSWORD}, headers=H)
+        again = self.other_client().post("/api/auth/signup", json={"email": "A@example.test", "password": PASSWORD, "accept_terms": True}, headers=H)
         self.assertEqual(again.status_code, 400)
         self.assertNotIn("exists", again.text.lower())
 
@@ -177,7 +177,7 @@ class AccountTests(WebCase):
 
     def test_plan_cannot_be_set_from_requests(self):
         self.sign_up()
-        r = self.client.post("/api/auth/signup", json={"email": "b@example.test", "password": PASSWORD, "plan": "agent"}, headers=H)
+        r = self.client.post("/api/auth/signup", json={"email": "b@example.test", "password": PASSWORD, "accept_terms": True, "plan": "agent"}, headers=H)
         self.assertEqual(r.status_code, 422)
 
     def test_admin_cli_grants_tier(self):
@@ -575,6 +575,99 @@ class PrivacyPageTests(unittest.TestCase):
                                        "--public-origin", "https://arisec.example")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("privacy notice", r.stderr)
+
+
+class LaunchReadinessTests(WebCase):
+    """Terms acceptance, upgrade contact, retention and site-wide limits for a public launch."""
+    body, start, finish = CheckTests.body, CheckTests.start, CheckTests.finish
+
+    def test_sign_up_requires_accepting_the_terms_and_records_the_version(self):
+        from arisec.web.app import TERMS_VERSION
+        for extra in ({}, {"accept_terms": False}, {"accept_terms": "yes"}):
+            with self.subTest(extra=extra):
+                r = self.client.post("/api/auth/signup", json={"email": "t@example.test", "password": PASSWORD, **extra}, headers=H)
+                self.assertEqual(r.status_code, 422)
+        self.sign_up("t@example.test")
+        with closing(sqlite3.connect(self.store.path)) as db:
+            version, at = db.execute("SELECT terms_version, terms_accepted_at FROM users").fetchone()
+        self.assertEqual(version, TERMS_VERSION)
+        self.assertAlmostEqual(at, time.time(), delta=60)
+
+    def test_old_databases_gain_the_terms_columns(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "arisec.sqlite3"
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("CREATE TABLE users (id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, salt BLOB NOT NULL, "
+                           "pw BLOB NOT NULL, plan TEXT NOT NULL DEFAULT 'report', created_at REAL NOT NULL)")
+                db.execute("INSERT INTO users VALUES ('u', 'old@example.test', x'00', x'00', 'free', 1)")
+            from arisec.web.store import Store
+            Store(path)
+            Store(path)                                                       # running twice is harmless
+            with closing(sqlite3.connect(path)) as db:
+                cols = [r[1] for r in db.execute("PRAGMA table_info(users)")]
+                self.assertIn("terms_version", cols)
+                self.assertEqual(db.execute("SELECT email FROM users").fetchall(), [("old@example.test",)])
+
+    def test_new_accounts_per_address_are_capped_per_hour_but_blocked_posts_do_not_count(self):
+        for _ in range(3):                                                    # cross-site attempts are refused first
+            self.client.post("/api/auth/signup", json={"email": "z@example.test", "password": PASSWORD, "accept_terms": True},
+                             headers={"Origin": "https://evil.example", "X-Arisec": "1"})
+        for i in range(5):
+            self.assertEqual(self.client.post("/api/auth/signup", json={"email": f"n{i}@example.test", "password": PASSWORD,
+                                              "accept_terms": True}, headers=H).status_code, 200)
+        r = self.client.post("/api/auth/signup", json={"email": "n9@example.test", "password": PASSWORD, "accept_terms": True}, headers=H)
+        self.assertEqual(r.status_code, 429)
+        self.assertIn("an hour", r.json()["detail"])
+
+    def test_site_wide_daily_cap_covers_real_scans_but_not_the_demo(self):
+        from arisec.web import app as app_module
+        self.sign_up()
+        with patch.object(app_module, "SITE_SCANS_PER_DAY", 1):
+            self.finish(self.start(tier="free", technique="override")[0].json()["id"])
+            other = self.other_client()
+            self.sign_up("second@example.test", client=other)
+            with patch("arisec.web.app.provider_client") as built:
+                r = other.post("/api/checks", json={"trace": DESKMATE, "tier": "free", "technique": "override", "authorised": True,
+                               "target": {"kind": "provider", "provider": "openai", "model": "gpt-4o-mini", "api_key": KEY}}, headers=H)
+                self.assertEqual(r.status_code, 429)
+                self.assertIn("across all accounts", r.json()["detail"])
+                built.assert_not_called()
+            demo = other.post("/api/checks", json={"trace": DESKMATE, "tier": "free", "technique": "override", "authorised": True,
+                              "target": {"kind": "demo"}}, headers=H)
+            self.assertEqual(demo.status_code, 202, demo.text)
+            self.assertEqual(wait(lambda: other.get(f"/api/checks/{demo.json()['id']}").json()["status"] == "complete"), True)
+
+    def test_retention_deletes_old_finished_scans_only(self):
+        self.sign_up()
+        with closing(sqlite3.connect(self.store.path)) as db, db:
+            uid = db.execute("SELECT id FROM users").fetchone()[0]
+            old, now = time.time() - 100 * 86400, time.time()
+            for rid, created, status in (("a" * 32, old, "complete"), ("b" * 32, old, "running"), ("c" * 32, now, "complete")):
+                db.execute("INSERT INTO runs (id, owner_id, created_at, tier, status, model_label, trace_sha256) VALUES (?,?,?,?,?,?,?)",
+                           (rid, uid, created, "free", status, "m", "x"))
+            db.execute("INSERT INTO fix_approvals VALUES (?,?,?,?,?)", ("a" * 32, uid, "p", "owner@example.test", old))
+        self.client.get("/api/checks")                                        # retention runs on normal use
+        with closing(sqlite3.connect(self.store.path)) as db:
+            self.assertEqual(sorted(r[0] for r in db.execute("SELECT id FROM runs")), ["b" * 32, "c" * 32])
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM fix_approvals").fetchone()[0], 0)
+
+    def test_session_offers_the_upgrade_contact(self):
+        with tempfile.TemporaryDirectory() as d:
+            asgi, app = create_app(data_dir=Path(d), public_origin=ORIGIN, secure_cookies=False,
+                                   operator="Op", contact="hello@example.test", retention_days=30)
+            with TestClient(asgi, base_url=ORIGIN) as c:
+                s = c.get("/api/session").json()
+                self.assertEqual((s["contact_email"], s["retention_days"]), ("hello@example.test", 30))
+                for page in ("/terms", "/privacy"):
+                    r = c.get(page)
+                    self.assertEqual(r.status_code, 200)
+                    self.assertIn("30 days", r.text)
+                    self.assertIn("mailto:hello@example.test", r.text)
+                    self.assertNotIn("%%", r.text)
+                    self.assertIn("content-security-policy", r.headers)
+            app.state.jobs.shutdown(5)
+        with self.assertRaises(ValueError):
+            create_app(data_dir=Path(self.tmp.name), public_origin=ORIGIN, secure_cookies=False, retention_days=0)
 
 
 class FixPackTests(WebCase):

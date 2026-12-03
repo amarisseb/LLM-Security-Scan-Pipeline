@@ -17,6 +17,7 @@
     <form class="stack" id="auth-form" novalidate>
       <label class="field"><span class="lbl">Work email</span><input class="input" id="email" type="email" autocomplete="email" required></label>
       <label class="field"><span class="lbl">Password</span><input class="input" id="password" type="password" autocomplete="current-password" minlength="12" required><span class="hint" id="pw-hint" hidden>At least 12 characters.</span></label>
+      <label class="checkbox small" id="signup-terms" hidden><input type="checkbox" id="accept-terms"><span>I agree to the <a href="/terms">terms of use</a>, including only testing AI I'm authorised to test, and I've read the <a href="/privacy">privacy notice</a>.</span></label>
       <p class="error-text" id="auth-error" role="alert"></p>
       <button class="btn lg" type="submit" id="auth-submit">Sign in</button>
     </form>
@@ -25,7 +26,6 @@
       <li data-icon="check">A vulnerability report with evidence</li>
       <li data-icon="check">No card needed</li>
     </ul>
-    <p class="small faint" id="signup-privacy" hidden>By creating an account you agree to how we handle your data, set out in our <a href="/privacy">privacy notice</a>.</p>
   </div>
 </main>
 <script src="/static/ui.js"></script><script src="/static/site.js"></script>

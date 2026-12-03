@@ -41,6 +41,9 @@ EXAMPLE_RESULT = HERE / "example" / "assessment.json"
 EXAMPLE_TRACE = HERE / "example" / "trace.json"
 DAY = 24 * 3600
 DEMO_RUNS_PER_DAY = 20
+SITE_SCANS_PER_DAY = 200        # real-model scans across every account: a burst of sign-ups cannot overload the site
+RETENTION_DAYS = 90             # finished scans are deleted this long after they were created
+TERMS_VERSION = "2026-12-03"    # bump when the terms change; each account records the version it accepted
 
 
 class _Credentials(BaseModel):
@@ -81,22 +84,28 @@ DEMO_ONLY_DETAIL = ("This site is a preview: it only scans the example app with 
                     "Scanning your own AI is not open yet.")
 
 
+class _Signup(_Credentials):
+    accept_terms: StrictBool
+
+
 class _DeleteAccount(BaseModel):
     model_config = ConfigDict(extra="forbid")
     password: str = Field(max_length=256)
     confirm: StrictBool
 
 
-def _privacy_page(operator: str | None, contact: str | None) -> bytes:
-    page = (HERE / "pages" / "privacy.html").read_text(encoding="utf-8")
+def _legal_page(name: str, operator: str | None, contact: str | None, retention_days: int) -> bytes:
+    page = (HERE / "pages" / name).read_text(encoding="utf-8")
     who = html.escape(operator or "the operator of this Arisec installation")
     mail = (f'<a href="mailto:{html.escape(contact, quote=True)}">{html.escape(contact)}</a>' if contact
             else "the contact address the operator of this installation gives you")
-    return page.replace("%%OPERATOR%%", who).replace("%%CONTACT%%", mail).encode("utf-8")
+    return (page.replace("%%OPERATOR%%", who).replace("%%CONTACT%%", mail)
+            .replace("%%RETENTION_DAYS%%", str(int(retention_days)))).encode("utf-8")
 
 
 def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, local_lab: dict | None = None,
-               extra_origins=(), demo_only: bool = False, operator: str | None = None, contact: str | None = None):
+               extra_origins=(), demo_only: bool = False, operator: str | None = None, contact: str | None = None,
+               retention_days: int = RETENTION_DAYS):
     """demo_only: a public preview. Only the simulated demo AI runs, so the server never calls a model
     provider, never receives an API key and never stores a customer's request."""
     if demo_only and local_lab:
@@ -140,11 +149,26 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         app.add_api_route(route, page, methods=["GET"], include_in_schema=False)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
-    privacy = _privacy_page(operator, contact)
+    if not 1 <= retention_days <= 3650:
+        raise ValueError("retention_days must be between 1 and 3650")
+    legal = {name: _legal_page(f"{name}.html", operator, contact, retention_days) for name in ("privacy", "terms")}
 
     @app.get("/privacy", include_in_schema=False)
     def privacy_page():
-        return Response(privacy, media_type="text/html; charset=utf-8")
+        return Response(legal["privacy"], media_type="text/html; charset=utf-8")
+
+    @app.get("/terms", include_in_schema=False)
+    def terms_page():
+        return Response(legal["terms"], media_type="text/html; charset=utf-8")
+
+    purged = {"at": 0.0}
+
+    def retention():
+        """Delete finished scans past the retention period, at most once an hour."""
+        now = time.time()
+        if now - purged["at"] >= 3600:
+            purged["at"] = now
+            store.purge_runs(now - retention_days * DAY)
 
     # --- session & accounts ---------------------------------------------------
     @app.get("/api/session")
@@ -157,7 +181,7 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
                 "demo_trace_sha256": example_digest,
                 "local_lab": lab_ok(request), "local_lab_model": local_lab["model"] if lab_ok(request) else None,
                 "providers": [] if demo_only else list(REPLAY_PROVIDERS), "demo_only": demo_only,
-                "tiers": plans.public()}
+                "contact_email": contact, "retention_days": retention_days, "tiers": plans.public()}
 
     def _signed_in(u: dict) -> JSONResponse:
         response = JSONResponse({"user": {"email": u["email"], "plan": u["plan"]}})
@@ -166,9 +190,11 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
 
     @app.post("/api/auth/signup")
     async def signup(request: Request):
-        body = await parse(request, _Credentials)
+        body = await parse(request, _Signup)
+        if body.accept_terms is not True:
+            raise HTTPException(422, "Agree to the terms of use to create an account.")
         try:
-            return _signed_in(store.create_user(body.email, body.password))
+            return _signed_in(store.create_user(body.email, body.password, terms_version=TERMS_VERSION))
         except CredentialError as exc:
             raise HTTPException(400, str(exc)) from None
 
@@ -240,6 +266,9 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
             raise HTTPException(429, f"You have used today's {DEMO_RUNS_PER_DAY} demo scans.")
         if not demo and store.runs_since(u["id"], time.time() - DAY) >= tier["checks_per_day"]:
             raise HTTPException(429, f"You have used today's {tier['checks_per_day']} checks on the {tier['label']} tier.")
+        if not demo and store.site_scans_since(time.time() - DAY) >= SITE_SCANS_PER_DAY:
+            raise HTTPException(429, "Arisec has reached today's limit for scans across all accounts. Please try again tomorrow.")
+        retention()
         try:
             trace = parse_trace(body.trace)
         except TraceError as exc:
@@ -298,6 +327,7 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
     @app.get("/api/checks")
     def list_checks(request: Request):
         u = user(request)
+        retention()
         store.interrupt_orphans(u["id"], jobs.live())
         return {"checks": [_public(r, False) for r in store.runs(u["id"])]}
 

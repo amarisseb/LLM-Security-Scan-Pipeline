@@ -47,11 +47,13 @@ class RateLimiter:
 
 class SecurityMiddleware:
     def __init__(self, app, *, store, public_origin: str, secure_cookies: bool, extra_origins=(),
-                 request_limit: int = 240, auth_limit: int = 10):
+                 request_limit: int = 240, auth_limit: int = 10, signups_per_hour: int = 5):
         self.app, self.store = app, store
         self.origins = {public_origin.rstrip("/")} | {o.rstrip("/") for o in extra_origins}
         self.secure_cookies = secure_cookies
         self.requests, self.auth = RateLimiter(request_limit), RateLimiter(auth_limit)
+        # New accounts per address per hour: each account gets a free scan, so cap how fast they can be made.
+        self.signups = RateLimiter(signups_per_hour, window=3600.0)
 
     def _headers(self, scope, headers):
         drop = {b"content-security-policy", b"x-content-type-options", b"referrer-policy", b"x-frame-options",
@@ -101,6 +103,10 @@ class SecurityMiddleware:
             if origin not in self.origins or headers.get(b"x-arisec") != b"1":
                 await reject(403, "Request blocked: it did not come from the Arisec app.")
                 return
+        # Counted only for same-origin requests, so blocked cross-site posts can't use up a visitor's allowance.
+        if path == "/api/auth/signup" and method == "POST" and not self.signups.allow(peer):
+            await reject(429, "Too many new accounts from this network. Try again in an hour.")
+            return
 
         received = {"bytes": 0}
 

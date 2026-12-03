@@ -335,7 +335,7 @@
     var summary = el("dl", "kv"), auth = el("input"), start = U.button("Start scan", "lg", "flask"), err4 = el("p", "error-text");
     auth.type = "checkbox"; auth.id = "authorised"; err4.setAttribute("role", "alert");
     add(s4.querySelector(".content"), field("Name", title), summary,
-      add(el("label", "checkbox"), auth, el("span", "", "I am authorised to test this application and this model account, and the request contains only test data.")),
+      add(el("label", "checkbox"), auth, add(el("span", "", "I am authorised to test this application and this model account, and the request contains only test data, as the "), U.link("terms of use", "/terms", ""), el("span", "", " require."))),
       add(el("div", "row"), start), err4);
 
     function tier() { var id = (view.querySelector("input[name=tier]:checked") || {}).value || "report"; return session.tiers.filter(function (t) { return t.id === id; })[0]; }
@@ -391,7 +391,11 @@
         el("p", "limits", t.checks_total ? "One scan · one attack technique of your choice" : "Up to " + t.max_trials + " runs per technique · " + t.checks_per_day + " scans a day" + (t.max_adaptive_rounds ? " · adaptive attacks" : ""))));
     });
     view.appendChild(grid);
-    if (session.user.plan !== "agent") view.appendChild(add(el("div", "callout"), icon("info"), el("p", "", "Report and Agent are set up by the Arisec team after a short call about your application and your permission to test it. Nothing is charged inside the app.")));
+    if (session.user.plan !== "agent") {
+      var ask = el("p", "", "Report and Agent are set up by the Arisec team after a short call about your application and your permission to test it. Nothing is charged inside the app.");
+      if (session.contact_email) add(ask, " ", U.link("Email us to upgrade", "mailto:" + session.contact_email + "?subject=" + encodeURIComponent("Upgrade my Arisec plan"), ""));
+      view.appendChild(add(el("div", "callout"), icon("info"), ask));
+    }
     view.appendChild(deleteAccount());
   }
 

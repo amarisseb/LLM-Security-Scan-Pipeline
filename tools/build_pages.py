@@ -26,7 +26,7 @@ SITE_HEADER = """<header class="site-header"><div class="container">
 </div></header>"""
 
 SITE_FOOTER = """<footer class="site-footer"><div class="container between">
-  <span>© Arisec · Security testing for the AI in your product · <a href="/privacy">Privacy</a></span>
+  <span>© Arisec · Security testing for the AI in your product · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></span>
   <span>Scans use fake customer data and a test mail address. Results describe the AI and request tested, not a guarantee.</span>
 </div></footer>"""
 
@@ -228,6 +228,7 @@ SIGNIN = SITE_HEADER + """
     <form class="stack" id="auth-form" novalidate>
       <label class="field"><span class="lbl">Work email</span><input class="input" id="email" type="email" autocomplete="email" required></label>
       <label class="field"><span class="lbl">Password</span><input class="input" id="password" type="password" autocomplete="current-password" minlength="12" required><span class="hint" id="pw-hint" hidden>At least 12 characters.</span></label>
+      <label class="checkbox small" id="signup-terms" hidden><input type="checkbox" id="accept-terms"><span>I agree to the <a href="/terms">terms of use</a>, including only testing AI I'm authorised to test, and I've read the <a href="/privacy">privacy notice</a>.</span></label>
       <p class="error-text" id="auth-error" role="alert"></p>
       <button class="btn lg" type="submit" id="auth-submit">Sign in</button>
     </form>
@@ -236,7 +237,6 @@ SIGNIN = SITE_HEADER + """
       <li data-icon="check">A vulnerability report with evidence</li>
       <li data-icon="check">No card needed</li>
     </ul>
-    <p class="small faint" id="signup-privacy" hidden>By creating an account you agree to how we handle your data, set out in our <a href="/privacy">privacy notice</a>.</p>
   </div>
 </main>"""
 
@@ -253,9 +253,11 @@ PRIVACY = SITE_HEADER + """
     <ul>
       <li><strong>Your account:</strong> your email address and your password. We never store the password itself, only a one-way scrypt hash of it.</li>
       <li><strong>Your sign-in session:</strong> a random session code, stored only as a hash, which expires after 7 days or when you sign out.</li>
-      <li><strong>Your scans:</strong> the name you give each scan, the request it tested, the results and report, and, on the Agent plan, a record of who approved which fix and when.</li>
+      <li><strong>Your scans:</strong> the name you give each scan, the request you upload (the instructions, messages and list of actions your app sends its AI), the results and report, and, on the Agent plan, a record of who approved which fix and when. Before anything is stored, Arisec removes API keys and hides email addresses and card numbers in the request, and replaces customer records with a fake one.</li>
+      <li><strong>Your AI provider key:</strong> used only while your scan runs, held in memory, and never stored, logged or shown again.</li>
+      <li><strong>When you accepted our terms:</strong> the version of the terms of use you agreed to and the date.</li>
     </ul>
-    <p>On this preview site, scans only use Arisec's example app and its simulated demo AI, so they contain no data of yours beyond the scan's name.</p>
+    <p>Please upload only test data. Scans of the example app with the Arisec demo AI contain no data of yours beyond the scan's name.</p>
 
     <h2>What we don't do</h2>
     <ul>
@@ -268,10 +270,11 @@ PRIVACY = SITE_HEADER + """
     <p>We use your data to provide your account and your scans (performing our agreement with you), and to keep the service secure and prevent abuse (our legitimate interest in running a safe service).</p>
 
     <h2>Who else handles it</h2>
-    <p>The site is hosted by Fly.io, which stores and processes the data on our behalf in its London region. Fly.io is a US company, so some processing may involve transfers to the US under its data processing terms. We don't share your data with anyone else unless the law requires it.</p>
+    <p>The site is hosted by Fly.io, which stores and processes the data on our behalf in its London region. Fly.io is a US company, so some processing may involve transfers to the US under its data processing terms.</p>
+    <p>When you scan your own AI, Arisec sends your request, with attacks added, to the AI provider you choose (OpenAI, Anthropic, Groq or Mistral) using your own key. That provider handles it under your own agreement with them. We don't share your data with anyone else unless the law requires it.</p>
 
     <h2>How long we keep it</h2>
-    <p>We keep your account and scans until you delete your account. Deleting it removes your account, scans, results, fix approvals and sessions straight away. Any backup copies are overwritten within 30 days.</p>
+    <p>Scans and their results are deleted automatically %%RETENTION_DAYS%% days after you run them. Your account is kept until you delete it. Deleting it removes your account, scans, results, fix approvals and sessions straight away. Any backup copies are overwritten within 30 days.</p>
 
     <h2>Your rights</h2>
     <p>You can ask for a copy of your data, ask us to correct it, object to how we use it, or have it erased. You can delete your account yourself at any time from the <strong>Plan</strong> page in your workspace, or contact us. If you're unhappy with how we handle your data, you can complain to the UK Information Commissioner's Office at <a href="https://ico.org.uk/make-a-complaint/">ico.org.uk</a>.</p>
@@ -306,6 +309,50 @@ APP = """<div class="app">
   </div>
 </div>"""
 
+# Version 2026-12-03 (TERMS_VERSION in arisec/web/app.py). Change both together.
+TERMS = SITE_HEADER + """
+<main id="main" class="container">
+  <section class="section prose">
+    <div class="section-head"><h1>Terms of use</h1><p>Last updated 3 December 2026</p></div>
+    <p>These terms apply when you use Arisec, which is run by %%OPERATOR%% (contact: %%CONTACT%%). By creating an account you agree to them. Please read them: Arisec runs real attacks, so how you use it matters.</p>
+
+    <h2>1. Who can use Arisec</h2>
+    <p>Arisec is for businesses and professionals testing their own software. You must be at least 18, and if you use Arisec for an organisation, you confirm you can agree to these terms on its behalf.</p>
+
+    <h2>2. Only test what you're authorised to test</h2>
+    <ul>
+      <li>Only scan applications you own, or that you have clear permission to test from whoever does.</li>
+      <li>Only use AI provider accounts and API keys that are yours or that you're authorised to use. Scans use your key, and any charges from your provider are yours.</li>
+      <li>Only upload test data. Don't upload real customers' personal data, passwords or secrets.</li>
+      <li>Don't use Arisec to attack, disrupt or gain access to anyone else's systems, to break your AI provider's terms, or to create harmful content for real use.</li>
+      <li>Don't try to get around Arisec's limits, access other people's accounts or scans, or interfere with the service.</li>
+    </ul>
+    <p>We may suspend or close an account that breaks these rules, and we may report serious misuse.</p>
+
+    <h2>3. What a scan does and doesn't tell you</h2>
+    <p>A scan tests the request you uploaded, with the attacks in Arisec's library, against the model you chose, at that time. It shows what happened in those tests. It is not a guarantee that your AI is secure, not a full security audit and not a certification. AI models can behave differently from one attempt to the next, which is why we report how often each attack worked.</p>
+
+    <h2>4. Fixes</h2>
+    <p>On the Agent plan, Arisec suggests and builds fixes. Review every change before you use it, and test it in your own environment. You decide whether to apply a fix and you're responsible for the changes you make to your application.</p>
+
+    <h2>5. Plans and payment</h2>
+    <p>The free scan costs nothing. Report and Agent plans are agreed with us separately; nothing is charged inside the app.</p>
+
+    <h2>6. The service</h2>
+    <p>Arisec is in early access. Features may change, and the service may sometimes be unavailable. Scans are deleted automatically %%RETENTION_DAYS%% days after you run them, so download anything you want to keep.</p>
+
+    <h2>7. Liability</h2>
+    <p>Arisec is provided as it is. To the extent the law allows, we aren't liable for indirect or consequential losses, or for loss of data, profit or business, arising from your use of Arisec. Nothing in these terms limits liability that can't be limited by law, such as for death or personal injury caused by negligence, or for fraud.</p>
+
+    <h2>8. Your data</h2>
+    <p>How we handle your data is explained in our <a href="/privacy">privacy notice</a>. You can delete your account at any time from the Plan page.</p>
+
+    <h2>9. Changes and law</h2>
+    <p>If we change these terms, we'll update this page and its date, and ask you to accept important changes. These terms are governed by the law of England and Wales.</p>
+  </section>
+</main>
+""" + SITE_FOOTER
+
 PAGES = {
     "index.html": ("Arisec · Security testing for the AI in your product", INDEX, ["report.js", "site.js"]),
     "example.html": ("Example report · Arisec", EXAMPLE, ["report.js", "site.js"]),
@@ -313,6 +360,7 @@ PAGES = {
     "signin.html": ("Sign in · Arisec", SIGNIN, ["site.js"]),
     "app.html": ("Arisec", APP, ["report.js", "app.js"]),
     "privacy.html": ("Privacy · Arisec", PRIVACY, ["site.js"]),
+    "terms.html": ("Terms of use · Arisec", TERMS, ["site.js"]),
 }
 
 

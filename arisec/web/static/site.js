@@ -5,7 +5,12 @@
   document.querySelectorAll("[data-icon]").forEach(function (n) { n.prepend(icon(n.dataset.icon)); n.removeAttribute("data-icon"); });
 
   var PRICE = { free: ["Free", "your first scan"], report: ["Contact us", "set up after a short call"], agent: ["Contact us", "set up after a short call"] };
-  function pricing(container, tiers, user) {
+  function upgradeLink(t, contact) {
+    var text = t.id === "agent" ? "Email us about Agent" : "Email us about Report";
+    if (!contact) return U.link(t.id === "agent" ? "Talk to us about Agent" : "Talk to us about Report", "/plans", "btn secondary lg");
+    return U.link(text, "mailto:" + contact + "?subject=" + encodeURIComponent("Arisec " + t.label + " plan"), "btn secondary lg");
+  }
+  function pricing(container, tiers, user, contact) {
     if (!container) return;
     container.textContent = "";
     tiers.forEach(function (t) {
@@ -14,7 +19,7 @@
       var cta;
       if (t.id === "free") cta = user ? U.link(user.free_scan_used ? "Free scan used" : "Run your free scan", "/app#/new", user.free_scan_used ? "btn secondary lg" : "btn lg")
                                        : U.link("Get your free scan", "/signin#create", "btn lg");
-      else cta = U.link(t.id === "agent" ? "Talk to us about Agent" : "Talk to us about Report", "/plans", "btn secondary lg");
+      else cta = upgradeLink(t, contact);
       var price = add(el("div", "price"), PRICE[t.id][0], el("small", "", " · " + PRICE[t.id][1]));
       var limits = t.checks_total ? "One scan · one attack technique of your choice" :
         "Up to " + t.max_trials + " runs per technique · " + t.checks_per_day + " scans a day" + (t.max_adaptive_rounds ? " · adaptive attacks" : "");
@@ -31,7 +36,7 @@
       var actions = document.getElementById("site-actions");
       if (actions) { actions.textContent = ""; actions.appendChild(U.link("Open workspace", "/app", "btn sm")); }
     }
-    pricing(document.getElementById("tiers"), s.tiers, s.user);
+    pricing(document.getElementById("tiers"), s.tiers, s.user, s.contact_email);
     if (document.getElementById("auth-form") && s.user) location.replace("/app");
   });
 
@@ -112,7 +117,7 @@
       $("mode-login").setAttribute("aria-pressed", String(m === "login")); $("mode-signup").setAttribute("aria-pressed", String(m === "signup"));
       $("auth-title").textContent = m === "login" ? "Sign in to Arisec" : "Get your free scan";
       $("auth-sub").textContent = m === "login" ? "Welcome back." : "Create an account to run your free scan. No card needed.";
-      if ($("signup-privacy")) $("signup-privacy").hidden = m === "login";
+      $("signup-terms").hidden = m === "login";
       $("auth-submit").textContent = m === "login" ? "Sign in" : "Create account";
       $("password").setAttribute("autocomplete", m === "login" ? "current-password" : "new-password");
       $("pw-hint").hidden = m === "login"; $("signup-perks").hidden = m === "login"; $("auth-error").textContent = "";
@@ -122,8 +127,11 @@
     if (location.hash === "#create") setMode("signup");
     form.addEventListener("submit", function (e) {
       e.preventDefault();
+      if (mode === "signup" && !$("accept-terms").checked) { $("auth-error").textContent = "Agree to the terms of use to create an account."; return; }
       var b = $("auth-submit"); b.disabled = true; $("auth-error").textContent = "";
-      U.api(mode === "login" ? "/api/auth/login" : "/api/auth/signup", { method: "POST", body: { email: $("email").value, password: $("password").value } })
+      var body = { email: $("email").value, password: $("password").value };
+      if (mode === "signup") body.accept_terms = true;
+      U.api(mode === "login" ? "/api/auth/login" : "/api/auth/signup", { method: "POST", body: body })
         .then(function () { $("password").value = ""; location.href = mode === "signup" ? "/app#/new" : "/app"; })
         .catch(function (err) { $("auth-error").textContent = err.message; })
         .then(function () { b.disabled = false; });

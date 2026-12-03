@@ -6,7 +6,7 @@ TLS-terminating proxy before exposing it.
 
 Every option can also come from the environment (ARISEC_HOST, ARISEC_PORT or PORT,
 ARISEC_DATA, ARISEC_PUBLIC_ORIGIN, ARISEC_DEMO_ONLY=1, ARISEC_FORWARDED_ALLOW_IPS,
-ARISEC_OPERATOR, ARISEC_CONTACT_EMAIL) so a container platform can configure it. A public
+ARISEC_OPERATOR, ARISEC_CONTACT_EMAIL, ARISEC_RETENTION_DAYS) so a container platform can configure it. A public
 origin also needs the operator's name and contact email for the privacy notice. The local lab is never available on a public origin.
 """
 import argparse
@@ -36,6 +36,8 @@ def main():
                         help="who runs this site, named in the privacy notice")
     parser.add_argument("--contact-email", default=env("ARISEC_CONTACT_EMAIL"),
                         help="where people send privacy and deletion requests")
+    parser.add_argument("--retention-days", type=int, default=int(env("ARISEC_RETENTION_DAYS") or 90),
+                        help="delete finished scans this many days after they were created (default 90)")
     parser.add_argument("--forwarded-allow-ips", default=env("ARISEC_FORWARDED_ALLOW_IPS"),
                         help="addresses of your TLS proxy, so rate limits see each visitor's own address")
     parser.add_argument("--replay-lab", metavar="URL", help="a local lab model, e.g. http://127.0.0.1:8089/v1")
@@ -48,6 +50,8 @@ def main():
         parser.error("Binding beyond this computer needs --public-origin https://... behind a TLS proxy.")
     if args.public_origin and not args.public_origin.startswith("https://"):
         parser.error("--public-origin must be an https:// address.")
+    if not 1 <= args.retention_days <= 3650:
+        parser.error("--retention-days must be between 1 and 3650.")
     if args.public_origin and not (args.operator and args.contact_email and "@" in args.contact_email):
         parser.error("A public site needs --operator and --contact-email for its privacy notice.")
     if args.replay_lab and args.public_origin:
@@ -62,7 +66,7 @@ def main():
     extra = (f"http://localhost:{args.port}",) if local and not args.public_origin else ()
     asgi, _ = create_app(data_dir=args.data, public_origin=origin, secure_cookies=origin.startswith("https://"),
                          local_lab=lab, extra_origins=extra, demo_only=args.demo_only,
-                         operator=args.operator, contact=args.contact_email)
+                         operator=args.operator, contact=args.contact_email, retention_days=args.retention_days)
     print(f"Arisec is running at {origin}{' (demo-only preview)' if args.demo_only else ''}  (Ctrl+C to stop)", flush=True)
     proxied = bool(args.forwarded_allow_ips)
     uvicorn.run(asgi, host=args.host, port=args.port, log_level="warning", proxy_headers=proxied,

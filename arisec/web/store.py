@@ -71,6 +71,10 @@ class Store:
                     approved_by TEXT NOT NULL, approved_at REAL NOT NULL, PRIMARY KEY (check_id, pack_sha256));
                 CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
             """)
+            columns = {r["name"] for r in db.execute("PRAGMA table_info(users)")}
+            if "terms_version" not in columns:       # added after the first release: which terms were accepted, when
+                db.execute("ALTER TABLE users ADD COLUMN terms_version TEXT")
+                db.execute("ALTER TABLE users ADD COLUMN terms_accepted_at REAL")
 
     def connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=10)
@@ -80,14 +84,17 @@ class Store:
         return db
 
     # --- accounts -------------------------------------------------------------
-    def create_user(self, email: str, password: str) -> dict:
+    def create_user(self, email: str, password: str, terms_version: str | None = None) -> dict:
         email, password = validate_credentials(email, password)
         salt = secrets.token_bytes(16)
         user = {"id": secrets.token_hex(16), "email": email, "plan": "free"}
+        now = time.time()
         try:
             with closing(self.connect()) as db, db:
-                db.execute("INSERT INTO users VALUES (?,?,?,?,?,?)",
-                           (user["id"], email, salt, _hash(password, salt), "free", time.time()))
+                db.execute("INSERT INTO users (id, email, salt, pw, plan, created_at, terms_version, terms_accepted_at) "
+                           "VALUES (?,?,?,?,?,?,?,?)",
+                           (user["id"], email, salt, _hash(password, salt), "free", now, terms_version,
+                            now if terms_version else None))
         except sqlite3.IntegrityError:
             raise CredentialError("That account could not be created.") from None
         return user
@@ -106,6 +113,23 @@ class Store:
         if not hmac.compare_digest(_hash(password, row["salt"]), row["pw"]):
             raise CredentialError("Email or password is incorrect.")
         return {"id": row["id"], "email": row["email"], "plan": row["plan"]}
+
+    def purge_runs(self, before: float) -> int:
+        """Retention: delete finished scans created before `before`, with their fix approvals.
+        Scans still queued or running are never touched."""
+        with closing(self.connect()) as db, db:
+            old = [r["id"] for r in db.execute(
+                "SELECT id FROM runs WHERE created_at < ? AND status NOT IN ('queued','running')", (before,))]
+            for run_id in old:
+                db.execute("DELETE FROM fix_approvals WHERE check_id=?", (run_id,))
+                db.execute("DELETE FROM runs WHERE id=?", (run_id,))
+        return len(old)
+
+    def site_scans_since(self, since: float) -> int:
+        """Scans of real AI models across every account (demo scans excluded), for the site-wide daily cap."""
+        with closing(self.connect()) as db:
+            return db.execute("SELECT COUNT(*) FROM runs WHERE created_at >= ? AND model_label NOT LIKE 'Arisec demo AI%' "
+                              "AND status IN ('queued','running','complete')", (since,)).fetchone()[0]
 
     def delete_user(self, user_id: str) -> None:
         """Erase an account and everything it owns: scans, results, fix approvals and sessions.
