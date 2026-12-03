@@ -42,8 +42,8 @@ INDEX = SITE_HEADER + """
       <li>Support chatbots</li><li>AI agents with tools</li><li>Copilots</li><li>Document and knowledge-base Q&amp;A</li><li>Email and ticket triage</li><li>Summarisers</li>
     </ul>
     <ul class="trust-row">
-      <li data-icon="lock">No access to your live app or database</li>
-      <li data-icon="shield">Fake customer data, never yours</li>
+      <li data-icon="shield"><strong>Tests your real AI setup:</strong> the same model, instructions and tools</li>
+      <li data-icon="lock"><strong>Nothing real is put at risk:</strong> a test customer record replaces real data</li>
       <li data-icon="check">A clear report, then a fix you approve</li>
     </ul>
   </section>

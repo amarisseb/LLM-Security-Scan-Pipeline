@@ -23,7 +23,7 @@ TIERS = {
         "regression_suite": False,
         "includes": [
             "One free scan of your own AI feature",
-            "Pick one of seven attack techniques, tried three different ways",
+            "Pick one of fourteen attack techniques, tried three different ways",
             "A report showing what happened, the evidence and a suggested fix",
             "No card needed",
         ],
@@ -40,7 +40,7 @@ TIERS = {
         "single_technique": False,
         "regression_suite": False,
         "includes": [
-            "All seven attack techniques against your AI",
+            "All fourteen attack techniques, across five families",
             "Every vulnerability found, ranked by how serious it is",
             "Each attack tried at least three ways, and how often it worked",
             "Step-by-step evidence of what your AI did",

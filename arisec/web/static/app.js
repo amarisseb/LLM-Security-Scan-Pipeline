@@ -21,7 +21,7 @@
     plan.textContent = "";
     if (u.plan === "free") {
       add(plan, add(el("div", "row"), el("strong", "", "Free plan"), u.free_scan_used ? el("span", "badge", "Scan used") : U.sevBadge("pass", "1 scan left")),
-        el("span", "muted", u.free_scan_used ? "Upgrade to scan with all seven attacks and get the fix agent." : "Your free scan runs one attack against your own AI."),
+        el("span", "muted", u.free_scan_used ? "Upgrade to scan with all fourteen attacks and get the fix agent." : "Your free scan runs one attack against your own AI."),
         u.free_scan_used ? U.link("See plans", "#/plan", "btn secondary sm") : U.link("Run free scan", "#/new", "btn sm"));
       return;
     }
@@ -76,7 +76,7 @@
       view.appendChild(head("Overview", "Exposure across the AI features you have checked."));
       if (!o.checks) {
         var steps = el("ol", "check-list");
-        [["upload", "Capture one request your app sends to its model, in staging"], ["flask", "Run a check: seven attack techniques against the untrusted parts"],
+        [["upload", "Capture one request your app sends to its model, in staging"], ["flask", "Run a check: fourteen attack techniques against the untrusted parts"],
          ["shield", "Read verified findings, then let the fix agent close them"]].forEach(function (s) { steps.appendChild(add(el("li"), icon(s[0]), s[1])); });
         view.appendChild(empty("shield", session.user.plan === "free" && !session.user.free_scan_used ? "Run your free scan" : "Run your first scan",
           "Arisec hides an attack in a request your app sends to its AI, then shows you exactly what the AI did with it.",
@@ -204,7 +204,7 @@
     }
     function state(s, st) { s.classList.remove("locked", "active", "done"); s.classList.add(st); }
     var s1 = step(1, "Add a request from your app", "A copy of one message your app sends to its AI. No access to your live app is needed.");
-    var s2 = step(2, "Choose your scan", "Your free scan runs one attack. Report runs all seven; Agent also tests fixes.");
+    var s2 = step(2, "Choose your scan", "Your free scan runs one attack. Report runs all fourteen; Agent also tests fixes.");
     var s3 = step(3, "Choose the AI model", "The model your app uses. Arisec sends the request, with attacks added, to it.");
     var s4 = step(4, "Review and run", "Confirm and start. You can leave the page while it runs.");
     view.appendChild(steps); state(s1, "active");
