@@ -23,6 +23,7 @@ SESSION_SECONDS = 7 * 24 * 3600
 EMAIL_TOKEN_SECONDS = 24 * 3600
 EMAIL_RESEND_SECONDS = 60          # at most one confirmation email a minute per account
 EMAIL_SENDS_PER_DAY = 5            # and five a day, so the form cannot be used to flood an inbox
+RESET_TOKEN_SECONDS = 3600         # password reset links work for an hour
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})+")
 _SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1, "dklen": 32, "maxmem": 64 * 1024 * 1024}
 # Spend the same work on unknown emails so login timing does not reveal accounts.
@@ -76,6 +77,9 @@ class Store:
                 CREATE TABLE IF NOT EXISTS email_tokens (
                     token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at REAL NOT NULL, expires_at REAL NOT NULL);
                 CREATE INDEX IF NOT EXISTS email_tokens_user ON email_tokens(user_id, created_at);
+                CREATE TABLE IF NOT EXISTS reset_tokens (
+                    token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at REAL NOT NULL, expires_at REAL NOT NULL);
+                CREATE INDEX IF NOT EXISTS reset_tokens_user ON reset_tokens(user_id, created_at);
             """)
             columns = {r["name"] for r in db.execute("PRAGMA table_info(users)")}
             if "terms_version" not in columns:       # added after the first release: which terms were accepted, when
@@ -147,7 +151,7 @@ class Store:
             if db.execute("SELECT 1 FROM runs WHERE owner_id=? AND status IN ('queued','running') LIMIT 1",
                           (user_id,)).fetchone():
                 raise ValueError("a scan is still running")
-            for table, column in (("fix_approvals", "owner_id"), ("runs", "owner_id"), ("sessions", "user_id"), ("email_tokens", "user_id"),
+            for table, column in (("fix_approvals", "owner_id"), ("runs", "owner_id"), ("sessions", "user_id"), ("email_tokens", "user_id"), ("reset_tokens", "user_id"),
                                   ("users", "id")):
                 db.execute(f"DELETE FROM {table} WHERE {column}=?", (user_id,))
 
@@ -186,24 +190,31 @@ class Store:
         return {**dict(row), "email_verified": bool(row["email_verified"])} if row else None
 
     # --- email confirmation ---------------------------------------------------
-    def new_email_token(self, user_id: str) -> str:
-        """A one-time confirmation token; only its digest is stored. Raises ValueError when sent too often."""
+    def _new_token(self, table: str, user_id: str, lifetime: float) -> str:
+        """A one-time emailed token; only its digest is stored. Raises ValueError when sent too often."""
         token = secrets.token_urlsafe(32)
         now = time.time()
         with self._lock, closing(self.connect()) as db, db:
-            db.execute("DELETE FROM email_tokens WHERE expires_at < ?", (now - EMAIL_TOKEN_SECONDS,))
-            recent = db.execute("SELECT COUNT(*), MAX(created_at) FROM email_tokens WHERE user_id=? AND created_at >= ?",
+            db.execute(f"DELETE FROM {table} WHERE expires_at < ? AND created_at < ?", (now, now - 24 * 3600))
+            recent = db.execute(f"SELECT COUNT(*), MAX(created_at) FROM {table} WHERE user_id=? AND created_at >= ?",
                                 (user_id, now - 24 * 3600)).fetchone()
             if recent[0] >= EMAIL_SENDS_PER_DAY:
-                raise ValueError("Too many confirmation emails today. Try again tomorrow.")
+                raise ValueError("Too many emails of this kind today. Try again tomorrow.")
             if recent[1] and now - recent[1] < EMAIL_RESEND_SECONDS:
-                raise ValueError("A confirmation email was sent less than a minute ago. Check your inbox, then try again.")
-            db.execute("INSERT INTO email_tokens VALUES (?,?,?,?)", (_token_digest(token), user_id, now, now + EMAIL_TOKEN_SECONDS))
+                raise ValueError("An email was sent less than a minute ago. Check your inbox, then try again.")
+            db.execute(f"INSERT INTO {table} VALUES (?,?,?,?)", (_token_digest(token), user_id, now, now + lifetime))
         return token
+
+    @staticmethod
+    def _token_shape_ok(token) -> bool:
+        return isinstance(token, str) and 20 <= len(token) <= 100 and re.fullmatch(r"[A-Za-z0-9_-]+", token) is not None
+
+    def new_email_token(self, user_id: str) -> str:
+        return self._new_token("email_tokens", user_id, EMAIL_TOKEN_SECONDS)
 
     def verify_email(self, token: str) -> bool:
         """Confirm the account that a valid, unexpired token belongs to. Used tokens stop working."""
-        if not isinstance(token, str) or not 20 <= len(token) <= 100 or not re.fullmatch(r"[A-Za-z0-9_-]+", token):
+        if not self._token_shape_ok(token):
             return False
         now = time.time()
         with self._lock, closing(self.connect()) as db, db:
@@ -215,6 +226,41 @@ class Store:
             # Keep the rows for the daily send count, but make every outstanding link unusable.
             db.execute("UPDATE email_tokens SET expires_at=? WHERE user_id=?", (now, row["user_id"]))
         return True
+
+    # --- password reset -------------------------------------------------------
+    def user_id_for_email(self, email: str) -> str | None:
+        if not isinstance(email, str):
+            return None
+        with closing(self.connect()) as db:
+            row = db.execute("SELECT id FROM users WHERE email=?", (email.strip().lower(),)).fetchone()
+        return row["id"] if row else None
+
+    def new_reset_token(self, user_id: str) -> str:
+        return self._new_token("reset_tokens", user_id, RESET_TOKEN_SECONDS)
+
+    def reset_password(self, token: str, password: str) -> dict:
+        """Set a new password with a valid reset token. Every reset link and every session of the
+        account stops working, and the email counts as confirmed (the person read a message sent to it).
+        Raises CredentialError for a weak password, ValueError for a bad or used token."""
+        if not isinstance(password, str) or not 12 <= len(password) <= 256:
+            raise CredentialError("Use a password of at least 12 characters.")
+        if not self._token_shape_ok(token):
+            raise ValueError("bad token")
+        salt = secrets.token_bytes(16)
+        hashed = _hash(password, salt)          # slow: done before taking the lock
+        now = time.time()
+        with self._lock, closing(self.connect()) as db, db:
+            row = db.execute("SELECT user_id FROM reset_tokens WHERE token=? AND expires_at > ?",
+                             (_token_digest(token), now)).fetchone()
+            if row is None:
+                raise ValueError("bad token")
+            uid = row["user_id"]
+            db.execute("UPDATE users SET salt=?, pw=?, email_verified_at=COALESCE(email_verified_at, ?) WHERE id=?",
+                       (salt, hashed, now, uid))
+            db.execute("UPDATE reset_tokens SET expires_at=? WHERE user_id=?", (now, uid))
+            db.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
+            user = db.execute("SELECT id, email, plan FROM users WHERE id=?", (uid,)).fetchone()
+        return {**dict(user), "email_verified": True}
 
     def mark_verified(self, email: str) -> None:
         """Operator command: confirm an address by hand."""

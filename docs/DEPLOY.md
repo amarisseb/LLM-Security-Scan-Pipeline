@@ -114,6 +114,10 @@ Built and tested (3 Dec 2026):
   sent in the URL fragment so it never reaches server logs). Until it is used, an account can
   run the demo AI but not scan a real model. Resending is limited to once a minute and five a
   day per account. Operators can confirm by hand with `arisec_admin.py verify EMAIL`.
+- **password reset**: "Forgot your password?" on the sign-in page emails a link that works once
+  for 1 hour. The reply is the same whether or not the address has an account, and the email is
+  sent in the background so timing does not reveal it either. Setting a new password ends every
+  other session. Same limits as confirmation emails. Only offered when an email service is set up.
 
 To switch stage 2 on, choose an email service that offers SMTP (for example Postmark, Brevo,
 Resend or Amazon SES; compare their free allowances yourself), verify your sending domain with

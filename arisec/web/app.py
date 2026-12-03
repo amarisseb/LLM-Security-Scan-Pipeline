@@ -11,6 +11,7 @@ import ipaddress
 import json
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
@@ -32,7 +33,7 @@ from ..engine.regression import SuiteError, export_suite
 from ..engine.trace import TraceError, parse_trace
 from . import plans, report
 from .jobs import AdmissionError, Jobs
-from .mail import MailError, confirmation_email
+from .mail import MailError, confirmation_email, reset_email
 from .security import SecurityMiddleware, session_cookie
 from .store import CredentialError, Store
 
@@ -95,6 +96,17 @@ class _Verify(BaseModel):
     token: str = Field(max_length=100)
 
 
+class _ResetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: str = Field(max_length=254)
+
+
+class _Reset(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(max_length=100)
+    password: str = Field(max_length=256)
+
+
 class _DeleteAccount(BaseModel):
     model_config = ConfigDict(extra="forbid")
     password: str = Field(max_length=256)
@@ -129,13 +141,18 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
     store = Store(Path(data_dir) / "arisec.sqlite3")
     example_digest = parse_trace(EXAMPLE_TRACE.read_bytes()).digest
     jobs = Jobs(store)
+    # Reset emails are sent off the request path, so the reply takes the same time whether or not the
+    # address has an account. Two threads; each send has a 10-second timeout.
+    mail_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="arisec-mail")
+
     @asynccontextmanager
     async def lifespan(_app):
         yield
         jobs.shutdown()       # stop workers between runs; their clients close and drop keys
+        mail_pool.shutdown(wait=True, cancel_futures=True)
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
-    app.state.store, app.state.jobs = store, jobs
+    app.state.store, app.state.jobs, app.state.mail_pool = store, jobs, mail_pool
     if local_lab:
         local_lab_client(local_lab["base_url"], local_lab["model"]).close()   # exact numeric loopback only
 
@@ -194,7 +211,7 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         u = request.state.user
         return {"user": {"email": u["email"], "plan": u["plan"], "free_scan_used": store.free_scans_used(u["id"]) > 0,
                          "email_verified": u["email_verified"]} if u else None,
-                "verification_required": verification,
+                "verification_required": verification, "password_reset": verification,
                 "techniques": [{"id": c.id, "name": c.technique, "summary": c.title, "owasp": list(c.owasp),
                                 "family": c.family} for c in CASES],
                 "families": FAMILIES,
@@ -233,11 +250,50 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         to a server or put in a Referer header; the sign-in page posts it back.
         Raises ValueError when sent too often, MailError when sending fails."""
         token = store.new_email_token(u["id"])
-        # Link back to the address the person is using, but only if it is one of this site's own.
+        subject, text = confirmation_email(_link(request, "verify", token), operator, contact)
+        await run_in_threadpool(mailer.send, u["email"], subject, text)
+
+    def _link(request: Request, kind: str, token: str) -> str:
+        """Link back to the address the person is using, but only if it is one of this site's own."""
         origin = request.headers.get("origin", "")
         base = origin if origin in own_origins else public_origin.rstrip("/")
-        subject, text = confirmation_email(f"{base}/signin#verify={token}", operator, contact)
-        await run_in_threadpool(mailer.send, u["email"], subject, text)
+        return f"{base}/signin#{kind}={token}"
+
+    def _deliver(to: str, subject: str, text: str) -> None:
+        try:
+            mailer.send(to, subject, text)
+        except MailError:
+            pass              # the person can ask again; nothing about the failure reaches the requester
+
+    @app.post("/api/auth/reset/request")
+    async def request_reset(request: Request):
+        """Always the same reply, so it never reveals whether an address has an account."""
+        body = await parse(request, _ResetRequest)
+        if not verification:
+            raise HTTPException(404, "Password reset by email is not available here. Contact us to reset your password.")
+        uid = store.user_id_for_email(body.email)
+        if uid:
+            try:
+                token = store.new_reset_token(uid)
+            except ValueError:
+                token = None
+            if token:
+                subject, text = reset_email(_link(request, "reset", token), operator, contact)
+                mail_pool.submit(_deliver, body.email.strip().lower(), subject, text)
+        return {"sent": True}
+
+    @app.post("/api/auth/reset")
+    async def reset_password(request: Request):
+        body = await parse(request, _Reset)
+        if not verification:
+            raise HTTPException(404, "Password reset by email is not available here.")
+        try:
+            u = await run_in_threadpool(store.reset_password, body.token, body.password)
+        except CredentialError as exc:
+            raise HTTPException(400, str(exc)) from None
+        except ValueError:
+            raise HTTPException(400, "That reset link has expired or was already used. Ask for a new one.") from None
+        return _signed_in(u)
 
     @app.post("/api/auth/verify")
     async def verify_email(request: Request):

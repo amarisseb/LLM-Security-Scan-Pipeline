@@ -123,6 +123,7 @@ class SecurityMiddleware:
             await reject(429, "Too many requests. Wait a minute and try again.")
             return
         if path in ("/api/auth/login", "/api/auth/signup", "/api/auth/verify", "/api/auth/verify/resend",
+                    "/api/auth/reset/request", "/api/auth/reset",
                     "/api/account/delete") and not self.auth.allow(peer):
             await reject(429, "Too many sign-in attempts. Wait a minute and try again.")
             return

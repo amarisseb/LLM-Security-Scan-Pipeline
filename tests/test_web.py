@@ -781,6 +781,123 @@ class EmailConfirmationTests(unittest.TestCase):
                 create_app(data_dir=Path(d), public_origin="https://arisec.example", secure_cookies=True, mailer=OutboxMailer(Path(d)))
 
 
+class PasswordResetTests(EmailConfirmationTests.__bases__[0]):
+    """Forgotten passwords: never reveals who has an account, links work once, old sessions end."""
+    NEW = "a brand new passphrase 42"
+
+    setUp, tearDown, emails = EmailConfirmationTests.setUp, EmailConfirmationTests.tearDown, EmailConfirmationTests.emails
+
+    def sign_up(self, email="owner@example.test"):
+        return EmailConfirmationTests.sign_up(self, email)
+
+    def ask(self, email, client=None):
+        r = (client or self.client).post("/api/auth/reset/request", json={"email": email}, headers=H)
+        self.app.state.mail_pool.submit(lambda: None).result(10)     # let queued sends finish
+        time.sleep(0.05)
+        return r
+
+    def reset_links(self):
+        import email
+        links = []
+        for f in self.emails():
+            m = email.message_from_bytes(f.read_bytes())
+            if m["Subject"] == "Reset your Arisec password":
+                links.append(re.search(r"/signin#reset=([A-Za-z0-9_-]+)", m.get_payload(decode=True).decode()).group(1))
+        return links
+
+    def test_reset_flow_signs_out_everywhere_and_confirms_the_email(self):
+        self.sign_up()
+        other = TestClient(self.asgi, base_url=ORIGIN)
+        self.assertEqual(other.post("/api/auth/login", json={"email": "owner@example.test", "password": PASSWORD}, headers=H).status_code, 200)
+        anonymous = TestClient(self.asgi, base_url=ORIGIN)
+        r = self.ask("Owner@Example.test", anonymous)
+        self.assertEqual(r.json(), {"sent": True})
+        [token] = self.reset_links()
+        with closing(sqlite3.connect(Path(self.tmp.name) / "arisec.sqlite3")) as db:
+            self.assertNotIn(token, [row[0] for row in db.execute("SELECT token FROM reset_tokens")])
+        r = anonymous.post("/api/auth/reset", json={"token": token, "password": self.NEW}, headers=H)
+        self.assertEqual(r.status_code, 200, r.text)
+        from arisec.web.security import COOKIE
+        self.assertTrue(r.headers.get("set-cookie", "").startswith(COOKIE + "="))
+        self.assertTrue(anonymous.get("/api/session").json()["user"]["email_verified"])
+        # Every earlier session has ended; the old password no longer works; the new one does.
+        self.assertIsNone(self.client.get("/api/session").json()["user"])
+        self.assertIsNone(other.get("/api/session").json()["user"])
+        fresh = TestClient(self.asgi, base_url=ORIGIN)
+        self.assertEqual(fresh.post("/api/auth/login", json={"email": "owner@example.test", "password": PASSWORD}, headers=H).status_code, 401)
+        self.assertEqual(fresh.post("/api/auth/login", json={"email": "owner@example.test", "password": self.NEW}, headers=H).status_code, 200)
+        # The link works only once.
+        self.assertEqual(fresh.post("/api/auth/reset", json={"token": token, "password": "yet another passphrase"}, headers=H).status_code, 400)
+        for c in (other, anonymous, fresh):
+            c.close()
+
+    def test_unknown_address_gets_the_same_reply_and_no_email(self):
+        self.sign_up()
+        before = len(self.emails())
+        known, unknown = self.ask("owner@example.test"), self.ask("nobody@example.test")
+        self.assertEqual((known.status_code, known.json()), (unknown.status_code, unknown.json()))
+        self.assertEqual(len(self.emails()), before + 1)
+        self.assertEqual(self.ask("not an email").json(), {"sent": True})
+
+    def test_weak_password_bad_and_expired_links_are_refused(self):
+        self.sign_up()
+        self.ask("owner@example.test")
+        [token] = self.reset_links()
+        r = self.client.post("/api/auth/reset", json={"token": token, "password": "short"}, headers=H)
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("12 characters", r.json()["detail"])
+        for bad in ("", "x" * 43, token[:-1] + ("A" if token[-1] != "A" else "B")):
+            with self.subTest(bad=bad[:8]):
+                self.assertEqual(self.client.post("/api/auth/reset", json={"token": bad, "password": self.NEW}, headers=H).status_code, 400)
+        # A confirmation link is not a reset link.
+        _, verify_token = EmailConfirmationTests.link_token(self, 0)
+        self.assertEqual(self.client.post("/api/auth/reset", json={"token": verify_token, "password": self.NEW}, headers=H).status_code, 400)
+        with closing(sqlite3.connect(Path(self.tmp.name) / "arisec.sqlite3")) as db, db:
+            db.execute("UPDATE reset_tokens SET expires_at = ?", (time.time() - 1,))
+        self.assertEqual(self.client.post("/api/auth/reset", json={"token": token, "password": self.NEW}, headers=H).status_code, 400)
+        self.assertEqual(self.client.post("/api/auth/login", json={"email": "owner@example.test", "password": PASSWORD}, headers=H).status_code, 200)
+
+    def test_reset_emails_are_limited_per_account(self):
+        self.sign_up()
+        self.ask("owner@example.test")
+        self.ask("owner@example.test")                 # within a minute: same reply, no second email
+        self.assertEqual(len(self.reset_links()), 1)
+        for _ in range(6):
+            with closing(sqlite3.connect(Path(self.tmp.name) / "arisec.sqlite3")) as db, db:
+                db.execute("UPDATE reset_tokens SET created_at = created_at - 120")
+            self.assertEqual(self.ask("owner@example.test").status_code, 200)
+        self.assertEqual(len(self.reset_links()), 5)   # five a day at most
+
+    def test_cross_site_and_unconfigured_sites_are_refused(self):
+        r = self.client.post("/api/auth/reset/request", json={"email": "owner@example.test"},
+                             headers={"Origin": "https://evil.example", "X-Arisec": "1"})
+        self.assertEqual(r.status_code, 403)
+        with tempfile.TemporaryDirectory() as d:
+            asgi, app = create_app(data_dir=Path(d), public_origin=ORIGIN, secure_cookies=False)
+            with TestClient(asgi, base_url=ORIGIN) as c:
+                self.assertFalse(c.get("/api/session").json()["password_reset"])
+                self.assertEqual(c.post("/api/auth/reset/request", json={"email": "a@example.test"}, headers=H).status_code, 404)
+                self.assertEqual(c.post("/api/auth/reset", json={"token": "x" * 43, "password": self.NEW}, headers=H).status_code, 404)
+            app.state.jobs.shutdown(5)
+
+    def test_failed_send_is_not_revealed(self):
+        with tempfile.TemporaryDirectory() as d:
+            asgi, app = create_app(data_dir=Path(d), public_origin=ORIGIN, secure_cookies=False, mailer=_FailingMailer())
+            with TestClient(asgi, base_url=ORIGIN) as c:
+                c.post("/api/auth/signup", json={"email": "f@example.test", "password": PASSWORD, "accept_terms": True}, headers=H)
+                r = c.post("/api/auth/reset/request", json={"email": "f@example.test"}, headers=H)
+                self.assertEqual(r.json(), {"sent": True})
+            app.state.mail_pool.shutdown(wait=True)
+            app.state.jobs.shutdown(5)
+
+    def test_deleting_the_account_removes_reset_codes(self):
+        self.sign_up()
+        self.ask("owner@example.test")
+        self.assertEqual(self.client.post("/api/account/delete", json={"password": PASSWORD, "confirm": True}, headers=H).status_code, 200)
+        with closing(sqlite3.connect(Path(self.tmp.name) / "arisec.sqlite3")) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM reset_tokens").fetchone()[0], 0)
+
+
 class SmtpMailerTests(unittest.TestCase):
     """The SMTP client refuses to send without encryption and never reveals the password."""
 

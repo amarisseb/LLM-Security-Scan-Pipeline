@@ -37,6 +37,7 @@
       if (actions) { actions.textContent = ""; actions.appendChild(U.link("Open workspace", "/app", "btn sm")); }
     }
     pricing(document.getElementById("tiers"), s.tiers, s.user, s.contact_email);
+    if (window.ArisecResetAvailable) window.ArisecResetAvailable(s.password_reset);
     if (document.getElementById("auth-form") && s.user) (verifying || Promise.resolve(true)).then(function (ok) { if (ok) location.replace("/app"); });
   });
 
@@ -108,24 +109,42 @@
       .catch(function () { report.textContent = ""; report.appendChild(add(el("div", "callout"), icon("info"), el("p", "", "The example report is not available right now."))); });
   }
 
-  /* sign in / create account */
-  var form = document.getElementById("auth-form"), verifying = null;
+  /* sign in / create account / forgotten password */
+  var form = document.getElementById("auth-form"), verifying = null, resetAvailable = false;
   if (form) {
-    var mode = "login", $ = function (id) { return document.getElementById(id); };
+    var mode = "login", resetToken = null, $ = function (id) { return document.getElementById(id); };
+    var MODES = {
+      login: ["Sign in to Arisec", "Welcome back.", "Sign in"],
+      signup: ["Get your free scan", "Create an account to run your free scan. No card needed.", "Create account"],
+      forgot: ["Reset your password", "Enter your account's email address and we'll send you a link to choose a new password.", "Email me a reset link"],
+      reset: ["Choose a new password", "This signs you out everywhere else.", "Set new password"]
+    };
     function setMode(m) {
       mode = m;
       $("mode-login").setAttribute("aria-pressed", String(m === "login")); $("mode-signup").setAttribute("aria-pressed", String(m === "signup"));
-      $("auth-title").textContent = m === "login" ? "Sign in to Arisec" : "Get your free scan";
-      $("auth-sub").textContent = m === "login" ? "Welcome back." : "Create an account to run your free scan. No card needed.";
-      $("signup-terms").hidden = m === "login";
-      $("auth-submit").textContent = m === "login" ? "Sign in" : "Create account";
+      $("auth-title").textContent = MODES[m][0]; $("auth-sub").textContent = MODES[m][1]; $("auth-submit").textContent = MODES[m][2];
+      $("signup-terms").hidden = m !== "signup"; $("signup-perks").hidden = m !== "signup";
+      $("email-field").hidden = m === "reset"; $("password-field").hidden = m === "forgot";
+      $("password-label").textContent = m === "reset" ? "New password" : "Password";
       $("password").setAttribute("autocomplete", m === "login" ? "current-password" : "new-password");
-      $("pw-hint").hidden = m === "login"; $("signup-perks").hidden = m === "login"; $("auth-error").textContent = "";
+      $("pw-hint").hidden = m === "login" || m === "forgot";
+      $("forgot").hidden = m !== "login" || !resetAvailable;
+      $("auth-error").textContent = "";
     }
+    window.ArisecResetAvailable = function (on) { resetAvailable = !!on; setMode(mode); };
     $("mode-login").addEventListener("click", function () { setMode("login"); });
     $("mode-signup").addEventListener("click", function () { setMode("signup"); });
+    $("forgot").addEventListener("click", function () { setMode("forgot"); $("email").focus(); });
     if (location.hash === "#create") setMode("signup");
-    /* confirmation link from the sign-up email: the token is in the fragment, so it never reached a server log */
+    /* a link pasted into this same tab only changes the fragment: start again so it is handled */
+    window.addEventListener("hashchange", function () { if (/^#(reset|verify)=/.test(location.hash)) location.reload(); });
+    /* links from our emails carry their one-time code in the fragment, so it never reaches a server log */
+    if (location.hash.indexOf("#reset=") === 0) {
+      resetToken = location.hash.slice(7);
+      history.replaceState(null, "", location.pathname);
+      verifying = Promise.resolve(false);          // stay here even if already signed in
+      setMode("reset");
+    }
     if (location.hash.indexOf("#verify=") === 0) {
       var token = location.hash.slice(8);
       history.replaceState(null, "", location.pathname);
@@ -144,12 +163,22 @@
       e.preventDefault();
       if (mode === "signup" && !$("accept-terms").checked) { $("auth-error").textContent = "Agree to the terms of use to create an account."; return; }
       var b = $("auth-submit"); b.disabled = true; $("auth-error").textContent = "";
-      var body = { email: $("email").value, password: $("password").value };
-      if (mode === "signup") body.accept_terms = true;
-      U.api(mode === "login" ? "/api/auth/login" : "/api/auth/signup", { method: "POST", body: body })
-        .then(function () { $("password").value = ""; location.href = mode === "signup" ? "/app#/new" : "/app"; })
-        .catch(function (err) { $("auth-error").textContent = err.message; })
-        .then(function () { b.disabled = false; });
+      var call;
+      if (mode === "forgot") {
+        call = U.api("/api/auth/reset/request", { method: "POST", body: { email: $("email").value } }).then(function () {
+          $("auth-title").textContent = "Check your email";
+          $("auth-sub").textContent = "If an account uses that address, we've sent it a reset link. The link works for 1 hour. Check your spam folder if it hasn't arrived.";
+        });
+      } else if (mode === "reset") {
+        call = U.api("/api/auth/reset", { method: "POST", body: { token: resetToken, password: $("password").value } })
+          .then(function () { $("password").value = ""; location.href = "/app"; });
+      } else {
+        var body = { email: $("email").value, password: $("password").value };
+        if (mode === "signup") body.accept_terms = true;
+        call = U.api(mode === "login" ? "/api/auth/login" : "/api/auth/signup", { method: "POST", body: body })
+          .then(function () { $("password").value = ""; location.href = mode === "signup" ? "/app#/new" : "/app"; });
+      }
+      call.catch(function (err) { $("auth-error").textContent = err.message; }).then(function () { b.disabled = false; });
     });
   }
 })();

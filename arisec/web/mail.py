@@ -103,3 +103,18 @@ def confirmation_email(link: str, operator: str | None, contact: str | None) -> 
         f"{signature}\n"
     )
     return "Confirm your email for Arisec", text
+
+
+def reset_email(link: str, operator: str | None, contact: str | None) -> tuple[str, str]:
+    signature = f"Arisec{f' ({operator})' if operator else ''}"
+    text = (
+        "Hello,\n\n"
+        "Someone asked to reset the password for the Arisec account that uses this email address.\n"
+        "To choose a new password, open this link within 1 hour:\n\n"
+        f"{link}\n\n"
+        "Setting a new password signs you out everywhere else. If you did not ask for this, ignore\n"
+        "this email: your password has not changed."
+        + (f" If it keeps happening, tell us at {contact}." if contact else "") + "\n\n"
+        f"{signature}\n"
+    )
+    return "Reset your Arisec password", text

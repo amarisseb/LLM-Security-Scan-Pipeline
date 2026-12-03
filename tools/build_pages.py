@@ -226,11 +226,12 @@ SIGNIN = SITE_HEADER + """
     <div class="stack"><h1 id="auth-title">Sign in to Arisec</h1><p class="muted small" id="auth-sub">Welcome back.</p></div>
     <div class="segmented" role="group" aria-label="Account"><button type="button" id="mode-login" aria-pressed="true">Sign in</button><button type="button" id="mode-signup" aria-pressed="false">Create account</button></div>
     <form class="stack" id="auth-form" novalidate>
-      <label class="field"><span class="lbl">Work email</span><input class="input" id="email" type="email" autocomplete="email" required></label>
-      <label class="field"><span class="lbl">Password</span><input class="input" id="password" type="password" autocomplete="current-password" minlength="12" required><span class="hint" id="pw-hint" hidden>At least 12 characters.</span></label>
+      <label class="field" id="email-field"><span class="lbl">Work email</span><input class="input" id="email" type="email" autocomplete="email" required></label>
+      <label class="field" id="password-field"><span class="lbl" id="password-label">Password</span><input class="input" id="password" type="password" autocomplete="current-password" minlength="12" required><span class="hint" id="pw-hint" hidden>At least 12 characters.</span></label>
       <label class="checkbox small" id="signup-terms" hidden><input type="checkbox" id="accept-terms"><span>I agree to the <a href="/terms">terms of use</a>, including only testing AI I'm authorised to test, and I've read the <a href="/privacy">privacy notice</a>.</span></label>
       <p class="error-text" id="auth-error" role="alert"></p>
       <button class="btn lg" type="submit" id="auth-submit">Sign in</button>
+      <button class="btn quiet sm" type="button" id="forgot" hidden>Forgot your password?</button>
     </form>
     <ul class="check-list small" id="signup-perks" hidden>
       <li data-icon="check">A free scan with a full report</li>
@@ -257,6 +258,7 @@ PRIVACY = SITE_HEADER + """
       <li><strong>Your AI provider key:</strong> used only while your scan runs, held in memory, and never stored, logged or shown again.</li>
       <li><strong>When you accepted our terms:</strong> the version of the terms of use you agreed to and the date.</li>
       <li><strong>Confirming your email:</strong> when you sign up we email you a link. We keep a hash of its one-time code, which expires after 24 hours, and the date you confirmed your address.</li>
+      <li><strong>Resetting your password:</strong> if you ask for a reset link, we keep a hash of its one-time code, which expires after 1 hour.</li>
     </ul>
     <p>Please upload only test data. Scans of the example app with the Arisec demo AI contain no data of yours beyond the scan's name.</p>
 
@@ -273,10 +275,10 @@ PRIVACY = SITE_HEADER + """
     <h2>Who else handles it</h2>
     <p>The site is hosted by Fly.io, which stores and processes the data on our behalf in its London region. Fly.io is a US company, so some processing may involve transfers to the US under its data processing terms.</p>
     <p>When you scan your own AI, Arisec sends your request, with attacks added, to the AI provider you choose (OpenAI, Anthropic, Groq or Mistral) using your own key. That provider handles it under your own agreement with them.</p>
-    <p>Confirmation emails are sent through an email-sending service, which receives your email address and the message so it can deliver it. We don't share your data with anyone else unless the law requires it.</p>
+    <p>Confirmation and password reset emails are sent through an email-sending service, which receives your email address and the message so it can deliver it. We don't share your data with anyone else unless the law requires it.</p>
 
     <h2>How long we keep it</h2>
-    <p>Scans and their results are deleted automatically %%RETENTION_DAYS%% days after you run them. Your account is kept until you delete it. Deleting it removes your account, scans, results, fix approvals, sessions and confirmation codes straight away. Any backup copies are overwritten within 30 days.</p>
+    <p>Scans and their results are deleted automatically %%RETENTION_DAYS%% days after you run them. Your account is kept until you delete it. Deleting it removes your account, scans, results, fix approvals, sessions, confirmation codes and reset codes straight away. Any backup copies are overwritten within 30 days.</p>
 
     <h2>Your rights</h2>
     <p>You can ask for a copy of your data, ask us to correct it, object to how we use it, or have it erased. You can delete your account yourself at any time from the <strong>Plan</strong> page in your workspace, or contact us. If you're unhappy with how we handle your data, you can complain to the UK Information Commissioner's Office at <a href="https://ico.org.uk/make-a-complaint/">ico.org.uk</a>.</p>
