@@ -729,6 +729,24 @@ class EmailConfirmationTests(unittest.TestCase):
             client.close()
             app_dir.cleanup()
 
+    def test_link_uses_the_sites_own_address_only(self):
+        import email
+        with tempfile.TemporaryDirectory() as d:
+            from arisec.web.mail import OutboxMailer
+            asgi, app = create_app(data_dir=Path(d), public_origin=ORIGIN, secure_cookies=False,
+                                   extra_origins=("http://localhost:8000",), mailer=OutboxMailer(Path(d) / "outbox"))
+            with TestClient(asgi, base_url=ORIGIN) as c:
+                c.post("/api/auth/signup", json={"email": "a@example.test", "password": PASSWORD, "accept_terms": True},
+                       headers={"Origin": "http://localhost:8000", "X-Arisec": "1"})
+            body = email.message_from_bytes(next((Path(d) / "outbox").glob("*.eml")).read_bytes()).get_payload(decode=True).decode()
+            self.assertIn("http://localhost:8000/signin#verify=", body)
+            app.state.jobs.shutdown(5)
+        # A foreign Origin is refused before sign-up runs, so it can never shape the link.
+        r = self.client.post("/api/auth/signup", json={"email": "b@example.test", "password": PASSWORD, "accept_terms": True},
+                             headers={"Origin": "https://evil.example", "X-Arisec": "1"})
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(self.emails(), [])
+
     def test_deleting_the_account_removes_its_tokens(self):
         self.sign_up()
         r = self.client.post("/api/account/delete", json={"password": PASSWORD, "confirm": True}, headers=H)

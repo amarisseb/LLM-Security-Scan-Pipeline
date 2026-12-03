@@ -220,18 +220,23 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         sent = None
         if verification:
             try:
-                await _send_confirmation(u)
+                await _send_confirmation(u, request)
                 sent = True
             except (ValueError, MailError):
                 sent = False     # the account exists; the banner in the workspace offers to send again
         return _signed_in(u, None if sent is None else {"confirmation_sent": sent})
 
-    async def _send_confirmation(u: dict) -> None:
+    own_origins = {public_origin.rstrip("/")} | {o.rstrip("/") for o in extra_origins}
+
+    async def _send_confirmation(u: dict, request: Request) -> None:
         """Email a confirmation link. The token travels in the URL fragment, which browsers never send
         to a server or put in a Referer header; the sign-in page posts it back.
         Raises ValueError when sent too often, MailError when sending fails."""
         token = store.new_email_token(u["id"])
-        subject, text = confirmation_email(f"{public_origin.rstrip('/')}/signin#verify={token}", operator, contact)
+        # Link back to the address the person is using, but only if it is one of this site's own.
+        origin = request.headers.get("origin", "")
+        base = origin if origin in own_origins else public_origin.rstrip("/")
+        subject, text = confirmation_email(f"{base}/signin#verify={token}", operator, contact)
         await run_in_threadpool(mailer.send, u["email"], subject, text)
 
     @app.post("/api/auth/verify")
@@ -249,7 +254,7 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         if u["email_verified"]:
             return {"verified": True}
         try:
-            await _send_confirmation(u)
+            await _send_confirmation(u, request)
         except ValueError as exc:
             raise HTTPException(429, str(exc)) from None
         except MailError as exc:
