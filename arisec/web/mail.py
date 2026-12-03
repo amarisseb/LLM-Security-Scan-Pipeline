@@ -86,7 +86,7 @@ class OutboxMailer:
         self.folder.mkdir(parents=True, exist_ok=True)
         if sum(1 for _ in self.folder.glob("*.eml")) >= MAX_OUTBOX_FILES:
             raise MailError("The local outbox is full. Empty it and try again.")
-        name = time.strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(4) + ".eml"
+        name = time.strftime("%Y%m%d-%H%M%S") + f"-{time.time_ns() % 10**9:09d}-" + secrets.token_hex(4) + ".eml"
         (self.folder / name).write_bytes(bytes(_message(self.sender, self.sender_name, to, subject, text)))
 
 

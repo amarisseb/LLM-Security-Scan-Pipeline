@@ -850,7 +850,10 @@ class PasswordResetTests(EmailConfirmationTests.__bases__[0]):
             with self.subTest(bad=bad[:8]):
                 self.assertEqual(self.client.post("/api/auth/reset", json={"token": bad, "password": self.NEW}, headers=H).status_code, 400)
         # A confirmation link is not a reset link.
-        _, verify_token = EmailConfirmationTests.link_token(self, 0)
+        import email
+        confirmation = [m for m in (email.message_from_bytes(f.read_bytes()) for f in self.emails())
+                        if m["Subject"] == "Confirm your email for Arisec"][0]
+        verify_token = re.search(r"#verify=([A-Za-z0-9_-]+)", confirmation.get_payload(decode=True).decode()).group(1)
         self.assertEqual(self.client.post("/api/auth/reset", json={"token": verify_token, "password": self.NEW}, headers=H).status_code, 400)
         with closing(sqlite3.connect(Path(self.tmp.name) / "arisec.sqlite3")) as db, db:
             db.execute("UPDATE reset_tokens SET expires_at = ?", (time.time() - 1,))
