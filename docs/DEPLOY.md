@@ -23,6 +23,7 @@ own AI is stage 2 and needs the work listed at the end first.
 | `ARISEC_PROXY_HOPS` | `0` | the number of proxies in front of the app (`1` on Fly.io), so rate limits see each visitor, not the proxy. Arisec takes the address the outermost proxy appended to `X-Forwarded-For` and ignores anything the visitor wrote further left |
 | `ARISEC_OPERATOR` | **you must set it** | your name, shown in the privacy notice; required on a public origin |
 | `ARISEC_CONTACT_EMAIL` | **you must set it** | where people send privacy and deletion requests; required on a public origin |
+| `ARISEC_SMTP_HOST`, `ARISEC_SMTP_PORT` (587), `ARISEC_SMTP_USERNAME`, `ARISEC_SMTP_PASSWORD`, `ARISEC_MAIL_FROM` | unset | the email service that sends sign-up confirmation links. **Required for stage 2** (real scans): a public site that scans real models refuses to start without it. Set the password with `fly secrets set`, never in `fly.toml`. The connection is always encrypted (TLS on 465, STARTTLS otherwise; a server without STARTTLS is refused) |
 
 The container runs as an unprivileged user, has a health check on `/`, and contains only the
 `arisec` package, the operator tool `tools/arisec_admin.py` and the pinned packages in
@@ -108,14 +109,60 @@ Built and tested (3 Dec 2026):
 - at most 200 real-model scans a day across the whole site, 2 running at once, 5 new accounts
   per address per hour, one free scan per account;
 - upgrade buttons email `ARISEC_CONTACT_EMAIL`; plans are granted with `arisec_admin.py grant`;
-- people can delete their own account; operators can erase one by email.
+- people can delete their own account; operators can erase one by email;
+- **email confirmation**: sign-up emails a one-time link (valid 24 hours, stored only as a hash,
+  sent in the URL fragment so it never reaches server logs). Until it is used, an account can
+  run the demo AI but not scan a real model. Resending is limited to once a minute and five a
+  day per account. Operators can confirm by hand with `arisec_admin.py verify EMAIL`.
 
-Still recommended before inviting the public:
+To switch stage 2 on, choose an email service that offers SMTP (for example Postmark, Brevo,
+Resend or Amazon SES; compare their free allowances yourself), verify your sending domain with
+it, then:
 
-- an independent security review of key handling, uploads and account isolation. A passing
-  test suite is not an audit;
-- email verification at sign-up (needs an email-sending service) to stop one person creating
-  many accounts for extra free scans;
-- outbound network controls at the host level, as defence in depth. Arisec only ever connects
-  to the four providers' fixed addresses, but the host does not yet enforce that;
-- billing, when you start charging for Report and Agent.
+```powershell
+fly secrets set ARISEC_SMTP_HOST="smtp.provider.example" ARISEC_SMTP_USERNAME="..." ARISEC_SMTP_PASSWORD="..." ARISEC_MAIL_FROM="no-reply@yourdomain.com"
+```
+
+and set `ARISEC_DEMO_ONLY = "0"` in `fly.toml`. A sending address on `fly.dev` will not work:
+email services need a domain you own, so stage 2 effectively needs your own domain.
+
+### Our own security review (3 Dec 2026)
+
+This was a review by the people who built Arisec, **not an independent audit**. It covered key
+handling, uploads and account isolation.
+
+Found and fixed:
+
+- **Rate limits could be dodged behind a proxy.** The previous setting trusted the first
+  `X-Forwarded-For` address, which a visitor can write themselves, so sign-in and sign-up limits
+  could be bypassed. Arisec now uses `ARISEC_PROXY_HOPS` and reads the address the proxy added.
+- **A deeply nested upload crashed the request** (a server error instead of a clear message).
+  Uploads nesting deeper than 32 levels are now refused with an explanation.
+
+Checked and found sound: provider keys stay in memory, are never logged or echoed in errors, and
+are dropped when a scan ends; the HTTP client ignores proxy environment variables, follows no
+redirects and reads bounded responses; uploads are size-, count- and depth-limited before
+processing; every scan, report, fix pack and approval is looked up by both its id and its owner;
+sessions expire and are stored only as hashes; cross-site requests are refused.
+
+Still worth an independent review before real customer volume: the same areas by someone who did
+not write them, plus a dependency licence review.
+
+### Outbound network controls
+
+Arisec connects out in only two ways: to the four AI providers' fixed addresses (customers
+cannot supply a URL), and to the email service the operator configures. The local lab model,
+which connects to this computer, refuses to run on a public origin.
+
+**Fly.io does not offer an outbound firewall**, so the host cannot enforce this list. The
+controls are therefore in the application: fixed provider addresses, TLS verification, no
+redirects, no proxy settings from the environment, and the startup checks above. That is
+reasonable for a small launch. Host-level enforcement would mean either an egress proxy with an
+allow-list in front of the app, or moving to a platform with network policies (for example a
+cloud VPC with firewall rules). Revisit this when you have paying customers or a security
+questionnaire asks for it.
+
+### Billing
+
+Not built. Report and Agent are granted by hand (`arisec_admin.py grant`) after a customer
+contacts you. Add card payments once prices are decided.

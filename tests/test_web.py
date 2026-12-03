@@ -143,7 +143,8 @@ class AccountTests(WebCase):
             self.assertIn(flag, cookie)
         self.assertNotIn("Secure", cookie)
         self.assertEqual(self.client.get("/api/session").json()["user"],
-                         {"email": "owner@example.test", "plan": "free", "free_scan_used": False})
+                         {"email": "owner@example.test", "plan": "free", "free_scan_used": False,
+                          "email_verified": False})
 
     def test_passwords_and_tokens_are_not_stored_in_clear(self):
         r = self.sign_up()
@@ -491,6 +492,17 @@ class ServerOptionTests(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("never a public origin", r.stderr)
 
+    def test_public_real_scans_need_smtp(self):
+        r = self.run_main(env={"ARISEC_PUBLIC_ORIGIN": "https://arisec.example", "ARISEC_OPERATOR": "Op",
+                               "ARISEC_CONTACT_EMAIL": "op@example.test", "ARISEC_DEMO_ONLY": "0"})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("ARISEC_SMTP_HOST", r.stderr)
+        r = self.run_main(env={"ARISEC_SMTP_HOST": "smtp.example", "ARISEC_SMTP_PASSWORD": "smtp-secret-value",
+                               "ARISEC_MAIL_FROM": "not-an-address"})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("ARISEC_MAIL_FROM", r.stderr)
+        self.assertNotIn("smtp-secret-value", r.stderr + r.stdout)
+
     def test_old_trust_all_proxy_setting_is_refused(self):
         r = self.run_main(env={"ARISEC_FORWARDED_ALLOW_IPS": "*"})
         self.assertNotEqual(r.returncode, 0)
@@ -578,6 +590,233 @@ class NestedUploadTests(WebCase):
 
     def test_ordinary_nesting_still_parses(self):
         parse_trace(DESKMATE)
+
+
+class _FailingMailer:
+    kind = "smtp"
+
+    def send(self, to, subject, text):
+        from arisec.web.mail import MailError
+        raise MailError("The confirmation email could not be sent.")
+
+
+class EmailConfirmationTests(unittest.TestCase):
+    """With a mailer, real-model scans wait for a confirmed email; the demo AI never does."""
+    body, start, finish = CheckTests.body, CheckTests.start, CheckTests.finish
+
+    def setUp(self):
+        from arisec.web.mail import OutboxMailer
+        self.tmp = tempfile.TemporaryDirectory()
+        self.outbox = Path(self.tmp.name) / "outbox"
+        self.asgi, self.app = create_app(data_dir=Path(self.tmp.name), public_origin=ORIGIN, secure_cookies=False,
+                                         mailer=OutboxMailer(self.outbox), operator="Test Operator", contact="ops@example.test")
+        self.store = self.app.state.store
+        self.client = TestClient(self.asgi, base_url=ORIGIN)
+
+    def tearDown(self):
+        self.app.state.jobs.shutdown(5)
+        self.client.close()
+        self.tmp.cleanup()
+
+    def sign_up(self, email="owner@example.test"):
+        r = self.client.post("/api/auth/signup", json={"email": email, "password": PASSWORD, "accept_terms": True}, headers=H)
+        self.assertEqual(r.status_code, 200, r.text)
+        return r
+
+    def emails(self):
+        return sorted(self.outbox.glob("*.eml"))
+
+    def link_token(self, index=-1):
+        import email
+        message = email.message_from_bytes(self.emails()[index].read_bytes())
+        found = re.search(r"/signin#verify=([A-Za-z0-9_-]+)", message.get_payload(decode=True).decode())
+        self.assertIsNotNone(found)
+        return message, found.group(1)
+
+    def free_body(self):
+        return {"tier": "free", "technique": self.client.get("/api/session").json()["techniques"][0]["id"]}
+
+    def test_sign_up_emails_a_link_and_real_scans_wait_for_it(self):
+        r = self.sign_up()
+        self.assertTrue(r.json()["confirmation_sent"])
+        message, token = self.link_token()
+        self.assertEqual(message["To"], "owner@example.test")
+        self.assertEqual(message["Subject"], "Confirm your email for Arisec")
+        self.assertIn("ops@example.test", message.get_payload(decode=True).decode())
+        # Only a digest of the token is stored.
+        with closing(sqlite3.connect(Path(self.tmp.name) / "arisec.sqlite3")) as db:
+            stored = [row[0] for row in db.execute("SELECT token FROM email_tokens")]
+        self.assertNotIn(token, stored)
+        s = self.client.get("/api/session").json()
+        self.assertTrue(s["verification_required"])
+        self.assertFalse(s["user"]["email_verified"])
+
+        r, made = self.start(**self.free_body())
+        self.assertEqual(r.status_code, 403, r.text)
+        self.assertIn("Confirm your email", r.json()["detail"])
+        self.assertEqual(made, [])                      # no provider client was built, so no key was used
+        demo = self.client.post("/api/checks", json=self.body(target={"kind": "demo"}, **self.free_body()), headers=H)
+        self.assertEqual(demo.status_code, 202, demo.text)   # the demo AI does not need confirmation
+        self.finish(demo.json()["id"])
+
+        # The link works from any browser, without being signed in, and only once.
+        anonymous = TestClient(self.asgi, base_url=ORIGIN)
+        self.assertEqual(anonymous.post("/api/auth/verify", json={"token": token}, headers=H).status_code, 200)
+        self.assertEqual(anonymous.post("/api/auth/verify", json={"token": token}, headers=H).status_code, 400)
+        anonymous.close()
+        self.assertTrue(self.client.get("/api/session").json()["user"]["email_verified"])
+        r, made = self.start(**self.free_body())
+        self.assertEqual(r.status_code, 202, r.text)
+        self.finish(r.json()["id"])
+
+    def test_bad_expired_and_cross_site_tokens_are_refused(self):
+        self.sign_up()
+        _, token = self.link_token()
+        for bad in ("", "short", "x" * 101, token[:-1] + ("A" if token[-1] != "A" else "B"), "bad token with spaces!!"):
+            with self.subTest(bad=bad[:12]):
+                self.assertIn(self.client.post("/api/auth/verify", json={"token": bad}, headers=H).status_code, (400, 422))
+        self.assertEqual(self.client.post("/api/auth/verify", json={"token": token}, headers={"Origin": "https://evil.example", "X-Arisec": "1"}).status_code, 403)
+        with closing(sqlite3.connect(Path(self.tmp.name) / "arisec.sqlite3")) as db, db:
+            db.execute("UPDATE email_tokens SET expires_at = ?", (time.time() - 1,))
+        self.assertEqual(self.client.post("/api/auth/verify", json={"token": token}, headers=H).status_code, 400)
+        self.assertFalse(self.client.get("/api/session").json()["user"]["email_verified"])
+
+    def test_resend_is_limited_and_needs_a_session(self):
+        self.assertEqual(TestClient(self.asgi, base_url=ORIGIN).post("/api/auth/verify/resend", headers=H).status_code, 401)
+        self.sign_up()
+        r = self.client.post("/api/auth/verify/resend", headers=H)
+        self.assertEqual(r.status_code, 429)             # sign-up just sent one
+        self.assertIn("less than a minute", r.json()["detail"])
+        with closing(sqlite3.connect(Path(self.tmp.name) / "arisec.sqlite3")) as db, db:
+            db.execute("UPDATE email_tokens SET created_at = created_at - 120")
+        self.assertEqual(self.client.post("/api/auth/verify/resend", headers=H).status_code, 200)
+        self.assertEqual(len(self.emails()), 2)
+        # A newer link does not cancel the older one until either is used; using one cancels both.
+        _, first = self.link_token(0)
+        _, second = self.link_token(1)
+        self.assertEqual(self.client.post("/api/auth/verify", json={"token": second}, headers=H).status_code, 200)
+        self.assertEqual(self.client.post("/api/auth/verify", json={"token": first}, headers=H).status_code, 400)
+        self.assertEqual(self.client.post("/api/auth/verify/resend", headers=H).json(), {"verified": True})
+
+    def test_daily_cap_on_confirmation_emails(self):
+        self.sign_up()
+        for _ in range(4):
+            with closing(sqlite3.connect(Path(self.tmp.name) / "arisec.sqlite3")) as db, db:
+                db.execute("UPDATE email_tokens SET created_at = created_at - 120")
+            self.assertEqual(self.client.post("/api/auth/verify/resend", headers=H).status_code, 200)
+        with closing(sqlite3.connect(Path(self.tmp.name) / "arisec.sqlite3")) as db, db:
+            db.execute("UPDATE email_tokens SET created_at = created_at - 120")
+        r = self.client.post("/api/auth/verify/resend", headers=H)
+        self.assertEqual(r.status_code, 429)
+        self.assertIn("today", r.json()["detail"])
+        self.assertEqual(len(self.emails()), 5)
+
+    def test_mail_failure_still_creates_the_account(self):
+        app_dir = tempfile.TemporaryDirectory()
+        asgi, app = create_app(data_dir=Path(app_dir.name), public_origin=ORIGIN, secure_cookies=False, mailer=_FailingMailer())
+        client = TestClient(asgi, base_url=ORIGIN)
+        try:
+            r = client.post("/api/auth/signup", json={"email": "f@example.test", "password": PASSWORD, "accept_terms": True}, headers=H)
+            self.assertEqual(r.status_code, 200)
+            self.assertFalse(r.json()["confirmation_sent"])
+            with closing(sqlite3.connect(Path(app_dir.name) / "arisec.sqlite3")) as db, db:
+                db.execute("UPDATE email_tokens SET created_at = created_at - 120")
+            r = client.post("/api/auth/verify/resend", headers=H)
+            self.assertEqual(r.status_code, 503)
+            self.assertNotIn("Traceback", r.text)
+        finally:
+            app.state.jobs.shutdown(5)
+            client.close()
+            app_dir.cleanup()
+
+    def test_deleting_the_account_removes_its_tokens(self):
+        self.sign_up()
+        r = self.client.post("/api/account/delete", json={"password": PASSWORD, "confirm": True}, headers=H)
+        self.assertEqual(r.status_code, 200, r.text)
+        with closing(sqlite3.connect(Path(self.tmp.name) / "arisec.sqlite3")) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM email_tokens").fetchone()[0], 0)
+
+    def test_operator_can_confirm_by_hand(self):
+        self.sign_up()
+        r = subprocess.run([sys.executable, str(ROOT / "tools" / "arisec_admin.py"), "--data", self.tmp.name, "verify", "owner@example.test"],
+                           capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(self.client.get("/api/session").json()["user"]["email_verified"])
+        r = subprocess.run([sys.executable, str(ROOT / "tools" / "arisec_admin.py"), "--data", self.tmp.name, "verify", "nobody@example.test"],
+                           capture_output=True, text=True, timeout=30)
+        self.assertNotEqual(r.returncode, 0)
+
+    def test_without_a_mailer_nothing_is_required(self):
+        with tempfile.TemporaryDirectory() as d:
+            asgi, app = create_app(data_dir=Path(d), public_origin=ORIGIN, secure_cookies=False)
+            with TestClient(asgi, base_url=ORIGIN) as c:
+                self.assertFalse(c.get("/api/session").json()["verification_required"])
+                self.assertEqual(c.post("/api/auth/verify", json={"token": "x" * 43}, headers=H).status_code, 400)
+            app.state.jobs.shutdown(5)
+
+    def test_public_sites_fail_closed_without_real_email(self):
+        from arisec.web.mail import OutboxMailer
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(ValueError):
+                create_app(data_dir=Path(d), public_origin="https://arisec.example", secure_cookies=True)
+            with self.assertRaises(ValueError):
+                create_app(data_dir=Path(d), public_origin="https://arisec.example", secure_cookies=True, mailer=OutboxMailer(Path(d)))
+
+
+class SmtpMailerTests(unittest.TestCase):
+    """The SMTP client refuses to send without encryption and never reveals the password."""
+
+    def fake_server(self, greeting_extensions):
+        import socket, threading
+        server = socket.socket()
+        server.bind(("127.0.0.1", 0))
+        server.listen(1)
+        seen = []
+
+        def serve():
+            conn, _ = server.accept()
+            with conn:
+                f = conn.makefile("rwb")
+                f.write(b"220 fake ESMTP\r\n"); f.flush()
+                for line in f:
+                    seen.append(line.decode().strip())
+                    cmd = line[:4].upper()
+                    if cmd in (b"EHLO", b"HELO"):
+                        f.write(b"250-fake\r\n" + b"".join(b"250-" + e + b"\r\n" for e in greeting_extensions) + b"250 OK\r\n")
+                    elif cmd == b"QUIT":
+                        f.write(b"221 bye\r\n"); f.flush(); break
+                    else:
+                        f.write(b"502 no\r\n")
+                    f.flush()
+            server.close()
+        threading.Thread(target=serve, daemon=True).start()
+        return server.getsockname()[1], seen
+
+    def test_server_without_starttls_is_refused_before_login(self):
+        from arisec.web.mail import MailError, SmtpMailer
+        port, seen = self.fake_server([b"AUTH PLAIN"])
+        mailer = SmtpMailer(host="127.0.0.1", port=port, username="user", password="smtp-secret-value", sender="no-reply@example.test")
+        with self.assertRaises(MailError) as caught:
+            mailer.send("a@example.test", "s", "t")
+        self.assertIn("encrypted", str(caught.exception))
+        self.assertFalse(any("AUTH" in line or "MAIL" in line for line in seen), seen)
+        self.assertNotIn("smtp-secret-value", repr(mailer))
+
+    def test_unreachable_server_gives_a_plain_error(self):
+        from arisec.web.mail import MailError, SmtpMailer
+        import socket
+        s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
+        mailer = SmtpMailer(host="127.0.0.1", port=port, username="u", password="smtp-secret-value", sender="no-reply@example.test")
+        with self.assertRaises(MailError) as caught:
+            mailer.send("a@example.test", "s", "t")
+        self.assertNotIn("smtp-secret-value", str(caught.exception))
+
+    def test_bad_settings_are_refused(self):
+        from arisec.web.mail import SmtpMailer
+        for kwargs in ({"host": "", "port": 587, "sender": "a@b.c"}, {"host": "h", "port": 0, "sender": "a@b.c"},
+                       {"host": "h", "port": 587, "sender": "nope"}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                SmtpMailer(username=None, password=None, **kwargs)
 
 
 class AccountDeletionTests(WebCase):

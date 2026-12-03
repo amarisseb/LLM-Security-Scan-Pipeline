@@ -8,6 +8,11 @@ Every option can also come from the environment (ARISEC_HOST, ARISEC_PORT or POR
 ARISEC_DATA, ARISEC_PUBLIC_ORIGIN, ARISEC_DEMO_ONLY=1, ARISEC_PROXY_HOPS,
 ARISEC_OPERATOR, ARISEC_CONTACT_EMAIL, ARISEC_RETENTION_DAYS) so a container platform can configure it. A public
 origin also needs the operator's name and contact email for the privacy notice. The local lab is never available on a public origin.
+
+Sign-up confirmation emails go through SMTP when ARISEC_SMTP_HOST is set (with ARISEC_SMTP_PORT, default 587,
+ARISEC_SMTP_USERNAME, ARISEC_SMTP_PASSWORD and ARISEC_MAIL_FROM). These come from the environment only, never
+the command line, and the password is removed from the environment once read. Without SMTP, a server on this
+computer saves the emails in <data>/outbox; a public site that scans real models refuses to start.
 """
 import argparse
 import ipaddress
@@ -18,6 +23,7 @@ from pathlib import Path
 import uvicorn
 
 from .app import create_app
+from .mail import OutboxMailer, SmtpMailer
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -60,6 +66,22 @@ def main():
         parser.error("--proxy-hops must be between 0 and 3.")
     if args.replay_lab and args.public_origin:
         parser.error("The local lab model is only for a server on this computer, never a public origin.")
+    smtp_host = env("ARISEC_SMTP_HOST")
+    smtp_password = os.environ.pop("ARISEC_SMTP_PASSWORD", None)
+    if smtp_host:
+        try:
+            mailer = SmtpMailer(host=smtp_host, port=int(env("ARISEC_SMTP_PORT") or 587),
+                                username=env("ARISEC_SMTP_USERNAME"), password=smtp_password,
+                                sender=env("ARISEC_MAIL_FROM") or "", sender_name="Arisec")
+        except ValueError:
+            parser.error("Email: set ARISEC_SMTP_HOST, a numeric ARISEC_SMTP_PORT and ARISEC_MAIL_FROM (an address).")
+    elif args.public_origin:
+        mailer = None
+        if not args.demo_only:
+            parser.error("A public site that scans real models needs an email service: set ARISEC_SMTP_HOST "
+                         "and the other ARISEC_SMTP_* settings (see docs/DEPLOY.md).")
+    else:
+        mailer = OutboxMailer(args.data / "outbox")
     origin = (args.public_origin or f"http://127.0.0.1:{args.port}").rstrip("/")
     lab = None
     if args.replay_lab:
@@ -71,8 +93,10 @@ def main():
     asgi, _ = create_app(data_dir=args.data, public_origin=origin, secure_cookies=origin.startswith("https://"),
                          local_lab=lab, extra_origins=extra, demo_only=args.demo_only,
                          operator=args.operator, contact=args.contact_email, retention_days=args.retention_days,
-                         proxy_hops=args.proxy_hops)
+                         proxy_hops=args.proxy_hops, mailer=mailer)
     print(f"Arisec is running at {origin}{' (demo-only preview)' if args.demo_only else ''}  (Ctrl+C to stop)", flush=True)
+    if isinstance(mailer, OutboxMailer):
+        print(f"Confirmation emails are saved in {mailer.folder} instead of being sent.", flush=True)
     # Forwarded headers are read by SecurityMiddleware (counting proxy hops from the right), never by uvicorn,
     # whose trust-all mode takes the leftmost address, which the visitor controls.
     uvicorn.run(asgi, host=args.host, port=args.port, log_level="warning", proxy_headers=False, server_header=False)

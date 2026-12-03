@@ -3,6 +3,7 @@
     python tools/arisec_admin.py grant someone@example.com agent
     python tools/arisec_admin.py grant someone@example.com report
     python tools/arisec_admin.py delete someone@example.com --yes     (an erasure request)
+    python tools/arisec_admin.py verify someone@example.com           (confirm an email address by hand)
 """
 import argparse
 import sys
@@ -24,8 +25,18 @@ def main():
     delete = sub.add_parser("delete", help="erase an account and all its scans")
     delete.add_argument("email")
     delete.add_argument("--yes", action="store_true", help="confirm: this cannot be undone")
+    verify = sub.add_parser("verify", help="mark an account's email address as confirmed")
+    verify.add_argument("email")
     args = parser.parse_args()
     store = Store(args.data / "arisec.sqlite3")
+    if args.command == "verify":
+        try:
+            store.mark_verified(args.email)
+        except ValueError as exc:
+            print(f"Not changed: {exc}.", file=sys.stderr)
+            return 1
+        print(f"{args.email} is confirmed and can scan its own AI.")
+        return 0
     if args.command == "delete":
         if not args.yes:
             print("Nothing deleted. Add --yes to confirm: this permanently erases the account and its scans.",

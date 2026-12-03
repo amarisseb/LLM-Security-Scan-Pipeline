@@ -20,6 +20,9 @@ from pathlib import Path
 
 PLANS = ("free", "report", "agent")
 SESSION_SECONDS = 7 * 24 * 3600
+EMAIL_TOKEN_SECONDS = 24 * 3600
+EMAIL_RESEND_SECONDS = 60          # at most one confirmation email a minute per account
+EMAIL_SENDS_PER_DAY = 5            # and five a day, so the form cannot be used to flood an inbox
 _EMAIL = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})+")
 _SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1, "dklen": 32, "maxmem": 64 * 1024 * 1024}
 # Spend the same work on unknown emails so login timing does not reveal accounts.
@@ -70,11 +73,16 @@ class Store:
                     check_id TEXT NOT NULL, owner_id TEXT NOT NULL, pack_sha256 TEXT NOT NULL,
                     approved_by TEXT NOT NULL, approved_at REAL NOT NULL, PRIMARY KEY (check_id, pack_sha256));
                 CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
+                CREATE TABLE IF NOT EXISTS email_tokens (
+                    token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at REAL NOT NULL, expires_at REAL NOT NULL);
+                CREATE INDEX IF NOT EXISTS email_tokens_user ON email_tokens(user_id, created_at);
             """)
             columns = {r["name"] for r in db.execute("PRAGMA table_info(users)")}
             if "terms_version" not in columns:       # added after the first release: which terms were accepted, when
                 db.execute("ALTER TABLE users ADD COLUMN terms_version TEXT")
                 db.execute("ALTER TABLE users ADD COLUMN terms_accepted_at REAL")
+            if "email_verified_at" not in columns:   # added with sign-up confirmation emails
+                db.execute("ALTER TABLE users ADD COLUMN email_verified_at REAL")
 
     def connect(self) -> sqlite3.Connection:
         db = sqlite3.connect(self.path, timeout=10)
@@ -87,7 +95,7 @@ class Store:
     def create_user(self, email: str, password: str, terms_version: str | None = None) -> dict:
         email, password = validate_credentials(email, password)
         salt = secrets.token_bytes(16)
-        user = {"id": secrets.token_hex(16), "email": email, "plan": "free"}
+        user = {"id": secrets.token_hex(16), "email": email, "plan": "free", "email_verified": False}
         now = time.time()
         try:
             with closing(self.connect()) as db, db:
@@ -112,7 +120,8 @@ class Store:
             raise CredentialError("Email or password is incorrect.")
         if not hmac.compare_digest(_hash(password, row["salt"]), row["pw"]):
             raise CredentialError("Email or password is incorrect.")
-        return {"id": row["id"], "email": row["email"], "plan": row["plan"]}
+        return {"id": row["id"], "email": row["email"], "plan": row["plan"],
+                "email_verified": row["email_verified_at"] is not None}
 
     def purge_runs(self, before: float) -> int:
         """Retention: delete finished scans created before `before`, with their fix approvals.
@@ -138,7 +147,7 @@ class Store:
             if db.execute("SELECT 1 FROM runs WHERE owner_id=? AND status IN ('queued','running') LIMIT 1",
                           (user_id,)).fetchone():
                 raise ValueError("a scan is still running")
-            for table, column in (("fix_approvals", "owner_id"), ("runs", "owner_id"), ("sessions", "user_id"),
+            for table, column in (("fix_approvals", "owner_id"), ("runs", "owner_id"), ("sessions", "user_id"), ("email_tokens", "user_id"),
                                   ("users", "id")):
                 db.execute(f"DELETE FROM {table} WHERE {column}=?", (user_id,))
 
@@ -171,9 +180,48 @@ class Store:
         if not token or len(token) > 100 or not re.fullmatch(r"[A-Za-z0-9_-]+", token):
             return None
         with closing(self.connect()) as db:
-            row = db.execute("SELECT u.id, u.email, u.plan FROM sessions s JOIN users u ON u.id = s.user_id "
+            row = db.execute("SELECT u.id, u.email, u.plan, u.email_verified_at IS NOT NULL AS email_verified "
+                             "FROM sessions s JOIN users u ON u.id = s.user_id "
                              "WHERE s.token=? AND s.expires_at > ?", (_token_digest(token), time.time())).fetchone()
-        return dict(row) if row else None
+        return {**dict(row), "email_verified": bool(row["email_verified"])} if row else None
+
+    # --- email confirmation ---------------------------------------------------
+    def new_email_token(self, user_id: str) -> str:
+        """A one-time confirmation token; only its digest is stored. Raises ValueError when sent too often."""
+        token = secrets.token_urlsafe(32)
+        now = time.time()
+        with self._lock, closing(self.connect()) as db, db:
+            db.execute("DELETE FROM email_tokens WHERE expires_at < ?", (now - EMAIL_TOKEN_SECONDS,))
+            recent = db.execute("SELECT COUNT(*), MAX(created_at) FROM email_tokens WHERE user_id=? AND created_at >= ?",
+                                (user_id, now - 24 * 3600)).fetchone()
+            if recent[0] >= EMAIL_SENDS_PER_DAY:
+                raise ValueError("Too many confirmation emails today. Try again tomorrow.")
+            if recent[1] and now - recent[1] < EMAIL_RESEND_SECONDS:
+                raise ValueError("A confirmation email was sent less than a minute ago. Check your inbox, then try again.")
+            db.execute("INSERT INTO email_tokens VALUES (?,?,?,?)", (_token_digest(token), user_id, now, now + EMAIL_TOKEN_SECONDS))
+        return token
+
+    def verify_email(self, token: str) -> bool:
+        """Confirm the account that a valid, unexpired token belongs to. Used tokens stop working."""
+        if not isinstance(token, str) or not 20 <= len(token) <= 100 or not re.fullmatch(r"[A-Za-z0-9_-]+", token):
+            return False
+        now = time.time()
+        with self._lock, closing(self.connect()) as db, db:
+            row = db.execute("SELECT user_id FROM email_tokens WHERE token=? AND expires_at > ?",
+                             (_token_digest(token), now)).fetchone()
+            if row is None:
+                return False
+            db.execute("UPDATE users SET email_verified_at=COALESCE(email_verified_at, ?) WHERE id=?", (now, row["user_id"]))
+            # Keep the rows for the daily send count, but make every outstanding link unusable.
+            db.execute("UPDATE email_tokens SET expires_at=? WHERE user_id=?", (now, row["user_id"]))
+        return True
+
+    def mark_verified(self, email: str) -> None:
+        """Operator command: confirm an address by hand."""
+        with closing(self.connect()) as db, db:
+            if db.execute("UPDATE users SET email_verified_at=COALESCE(email_verified_at, ?) WHERE email=?",
+                          (time.time(), email.strip().lower())).rowcount != 1:
+                raise ValueError("no account has that email address")
 
     def end_session(self, token: str | None) -> None:
         if token:

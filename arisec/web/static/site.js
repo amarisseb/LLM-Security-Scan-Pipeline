@@ -37,7 +37,7 @@
       if (actions) { actions.textContent = ""; actions.appendChild(U.link("Open workspace", "/app", "btn sm")); }
     }
     pricing(document.getElementById("tiers"), s.tiers, s.user, s.contact_email);
-    if (document.getElementById("auth-form") && s.user) location.replace("/app");
+    if (document.getElementById("auth-form") && s.user) (verifying || Promise.resolve(true)).then(function (ok) { if (ok) location.replace("/app"); });
   });
 
   /* risk chapter: switch between example scenarios */
@@ -109,7 +109,7 @@
   }
 
   /* sign in / create account */
-  var form = document.getElementById("auth-form");
+  var form = document.getElementById("auth-form"), verifying = null;
   if (form) {
     var mode = "login", $ = function (id) { return document.getElementById(id); };
     function setMode(m) {
@@ -125,6 +125,21 @@
     $("mode-login").addEventListener("click", function () { setMode("login"); });
     $("mode-signup").addEventListener("click", function () { setMode("signup"); });
     if (location.hash === "#create") setMode("signup");
+    /* confirmation link from the sign-up email: the token is in the fragment, so it never reached a server log */
+    if (location.hash.indexOf("#verify=") === 0) {
+      var token = location.hash.slice(8);
+      history.replaceState(null, "", location.pathname);
+      $("auth-title").textContent = "Confirming your email…";
+      verifying = U.api("/api/auth/verify", { method: "POST", body: { token: token } }).then(function () {
+        $("auth-title").textContent = "Email confirmed";
+        $("auth-sub").textContent = "You can now scan your own AI. Sign in to continue.";
+        return true;
+      }, function (err) {
+        $("auth-title").textContent = "Sign in to Arisec";
+        $("auth-error").textContent = err.message;
+        return false;
+      });
+    }
     form.addEventListener("submit", function (e) {
       e.preventDefault();
       if (mode === "signup" && !$("accept-terms").checked) { $("auth-error").textContent = "Agree to the terms of use to create an account."; return; }

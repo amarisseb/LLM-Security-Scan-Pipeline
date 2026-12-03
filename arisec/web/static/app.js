@@ -17,6 +17,7 @@
     var out = U.button("", "quiet sm", "logout"); out.setAttribute("aria-label", "Sign out"); out.title = "Sign out";
     out.addEventListener("click", function () { U.api("/api/auth/logout", { method: "POST" }).then(function () { location.href = "/"; }); });
     add(acct, el("span", "avatar", u.email.charAt(0)), add(el("span", "who"), el("b", "", u.email), el("span", "faint", { free: "Free", report: "Report", agent: "Agent" }[u.plan] + " plan")), out);
+    if (session.verification_required && !u.email_verified) verifyBanner(u);
     var plan = document.getElementById("plan-card");
     plan.textContent = "";
     if (u.plan === "free") {
@@ -27,6 +28,20 @@
     }
     if (u.plan === "agent") add(plan, add(el("div", "row"), el("strong", "", "Agent plan"), el("span", "badge tier agent", "Active")), el("span", "muted", "Fixes are replayed and verified on every Agent check."));
     else add(plan, el("strong", "", "Report plan"), el("span", "muted", "Add the fix agent to close what the report finds."), U.link("See the Agent tier", "#/plan", "btn secondary sm"));
+  }
+  function verifyBanner(u) {
+    var note = el("span", "small muted"), again = U.button("Send a new link", "secondary sm");
+    again.addEventListener("click", function () {
+      again.disabled = true; note.textContent = "";
+      U.api("/api/auth/verify/resend", { method: "POST" })
+        .then(function (r) { note.textContent = r.verified ? "Already confirmed. Reload the page." : "Sent. Check your inbox and spam folder."; })
+        .catch(function (e) { note.textContent = e.message; })
+        .then(function () { again.disabled = false; });
+    });
+    var banner = add(el("div", "callout verify-banner"), icon("info"),
+      add(el("div", "stack"), el("p", "", "Confirm your email to scan your own AI. We sent a link to " + u.email + ". The demo AI works without it."),
+        add(el("div", "row"), again, note)));
+    view.parentNode.insertBefore(banner, view);
   }
   function nav(route) {
     document.querySelectorAll(".nav-item").forEach(function (a) { if (a.dataset.route === route) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });

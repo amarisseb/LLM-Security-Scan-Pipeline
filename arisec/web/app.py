@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request
+from starlette.concurrency import run_in_threadpool
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -31,6 +32,7 @@ from ..engine.regression import SuiteError, export_suite
 from ..engine.trace import TraceError, parse_trace
 from . import plans, report
 from .jobs import AdmissionError, Jobs
+from .mail import MailError, confirmation_email
 from .security import SecurityMiddleware, session_cookie
 from .store import CredentialError, Store
 
@@ -88,6 +90,11 @@ class _Signup(_Credentials):
     accept_terms: StrictBool
 
 
+class _Verify(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(max_length=100)
+
+
 class _DeleteAccount(BaseModel):
     model_config = ConfigDict(extra="forbid")
     password: str = Field(max_length=256)
@@ -105,11 +112,20 @@ def _legal_page(name: str, operator: str | None, contact: str | None, retention_
 
 def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, local_lab: dict | None = None,
                extra_origins=(), demo_only: bool = False, operator: str | None = None, contact: str | None = None,
-               retention_days: int = RETENTION_DAYS, proxy_hops: int = 0):
+               retention_days: int = RETENTION_DAYS, proxy_hops: int = 0, mailer=None):
     """demo_only: a public preview. Only the simulated demo AI runs, so the server never calls a model
-    provider, never receives an API key and never stores a customer's request."""
+    provider, never receives an API key and never stores a customer's request.
+
+    mailer: sends sign-up confirmation links (see mail.py). With a mailer, an account must confirm its
+    email before scanning a real model; the demo AI stays open. A public site that scans real models
+    must have one, so free scans cannot be multiplied with made-up addresses."""
     if demo_only and local_lab:
         raise ValueError("A demo-only site cannot also offer the local lab model.")
+    if public_origin.startswith("https://") and not demo_only and mailer is None:
+        raise ValueError("A public site that scans real models needs an email service for sign-up confirmation.")
+    if public_origin.startswith("https://") and getattr(mailer, "kind", None) == "outbox":
+        raise ValueError("The local outbox is only for a server on this computer.")
+    verification = mailer is not None
     store = Store(Path(data_dir) / "arisec.sqlite3")
     example_digest = parse_trace(EXAMPLE_TRACE.read_bytes()).digest
     jobs = Jobs(store)
@@ -176,7 +192,9 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
     @app.get("/api/session")
     def session(request: Request):
         u = request.state.user
-        return {"user": {"email": u["email"], "plan": u["plan"], "free_scan_used": store.free_scans_used(u["id"]) > 0} if u else None,
+        return {"user": {"email": u["email"], "plan": u["plan"], "free_scan_used": store.free_scans_used(u["id"]) > 0,
+                         "email_verified": u["email_verified"]} if u else None,
+                "verification_required": verification,
                 "techniques": [{"id": c.id, "name": c.technique, "summary": c.title, "owasp": list(c.owasp),
                                 "family": c.family} for c in CASES],
                 "families": FAMILIES,
@@ -185,8 +203,8 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
                 "providers": [] if demo_only else list(REPLAY_PROVIDERS), "demo_only": demo_only,
                 "contact_email": contact, "retention_days": retention_days, "tiers": plans.public()}
 
-    def _signed_in(u: dict) -> JSONResponse:
-        response = JSONResponse({"user": {"email": u["email"], "plan": u["plan"]}})
+    def _signed_in(u: dict, extra: dict | None = None) -> JSONResponse:
+        response = JSONResponse({"user": {"email": u["email"], "plan": u["plan"]}, **(extra or {})})
         response.headers["set-cookie"] = session_cookie(store.new_session(u["id"]), secure=secure_cookies)
         return response
 
@@ -196,9 +214,47 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         if body.accept_terms is not True:
             raise HTTPException(422, "Agree to the terms of use to create an account.")
         try:
-            return _signed_in(store.create_user(body.email, body.password, terms_version=TERMS_VERSION))
+            u = store.create_user(body.email, body.password, terms_version=TERMS_VERSION)
         except CredentialError as exc:
             raise HTTPException(400, str(exc)) from None
+        sent = None
+        if verification:
+            try:
+                await _send_confirmation(u)
+                sent = True
+            except (ValueError, MailError):
+                sent = False     # the account exists; the banner in the workspace offers to send again
+        return _signed_in(u, None if sent is None else {"confirmation_sent": sent})
+
+    async def _send_confirmation(u: dict) -> None:
+        """Email a confirmation link. The token travels in the URL fragment, which browsers never send
+        to a server or put in a Referer header; the sign-in page posts it back.
+        Raises ValueError when sent too often, MailError when sending fails."""
+        token = store.new_email_token(u["id"])
+        subject, text = confirmation_email(f"{public_origin.rstrip('/')}/signin#verify={token}", operator, contact)
+        await run_in_threadpool(mailer.send, u["email"], subject, text)
+
+    @app.post("/api/auth/verify")
+    async def verify_email(request: Request):
+        body = await parse(request, _Verify)
+        if not verification or not store.verify_email(body.token):
+            raise HTTPException(400, "That confirmation link has expired or was already used. Sign in and send a new one.")
+        return {"verified": True}
+
+    @app.post("/api/auth/verify/resend")
+    async def resend_confirmation(request: Request):
+        u = user(request)
+        if not verification:
+            raise HTTPException(404, "Email confirmation is not used on this site.")
+        if u["email_verified"]:
+            return {"verified": True}
+        try:
+            await _send_confirmation(u)
+        except ValueError as exc:
+            raise HTTPException(429, str(exc)) from None
+        except MailError as exc:
+            raise HTTPException(503, str(exc) + " Try again later.") from None
+        return {"sent": True}
 
     @app.post("/api/auth/login")
     async def login(request: Request):
@@ -252,6 +308,9 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         demo = body.target.kind == "demo"
         if demo_only and (not demo or body.adaptive_rounds or body.attacker != "target"):
             raise HTTPException(403, DEMO_ONLY_DETAIL)
+        if verification and not demo and not u["email_verified"]:
+            raise HTTPException(403, "Confirm your email address before scanning your own AI. "
+                                     "Use the link we emailed you, or send a new one from the banner at the top.")
         if not plans.allows(u["plan"], body.tier):
             raise HTTPException(402, "The " + tier["label"] + " plan is not active on your account. See Plans.")
         case_ids = None
