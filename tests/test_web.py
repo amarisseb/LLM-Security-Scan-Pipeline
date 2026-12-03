@@ -486,9 +486,95 @@ class ServerOptionTests(unittest.TestCase):
         self.assertIn("https://", r.stderr)
 
     def test_local_lab_is_refused_on_a_public_origin(self):
-        r = self.run_main("--public-origin", "https://arisec.example", "--replay-lab", "http://127.0.0.1:8089/v1")
+        r = self.run_main("--public-origin", "https://arisec.example", "--operator", "Op", "--contact-email", "op@example.test",
+                          "--replay-lab", "http://127.0.0.1:8089/v1")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("never a public origin", r.stderr)
+
+
+class AccountDeletionTests(WebCase):
+    body, start, finish = CheckTests.body, CheckTests.start, CheckTests.finish
+
+    def delete(self, password=PASSWORD, confirm=True, headers=H, client=None):
+        return (client or self.client).post("/api/account/delete", json={"password": password, "confirm": confirm}, headers=headers)
+
+    def test_deletion_needs_sign_in_same_origin_confirmation_and_the_password(self):
+        self.assertEqual(self.delete().status_code, 401)                                   # not signed in
+        self.sign_up()
+        self.assertEqual(self.delete(headers={"Origin": "https://evil.example", "X-Arisec": "1"}).status_code, 403)
+        self.assertEqual(self.delete(confirm=False).status_code, 422)
+        self.assertEqual(self.delete(password="wrong password entirely").status_code, 401)
+        self.assertIsNotNone(self.client.get("/api/session").json()["user"])               # nothing deleted yet
+
+    def test_deletion_erases_only_this_account_and_signs_out(self):
+        self.sign_up()
+        check = self.finish(self.start(tier="free", technique="override")[0].json()["id"])
+        other = self.other_client()
+        self.sign_up("other@example.test", client=other)
+        r = self.delete()
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertIn("Max-Age=0", r.headers["set-cookie"])
+        self.assertIsNone(self.client.get("/api/session").json()["user"])
+        with closing(sqlite3.connect(self.store.path)) as db:
+            self.assertEqual(db.execute("SELECT email FROM users").fetchall(), [("other@example.test",)])
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM runs WHERE id=?", (check["id"],)).fetchone()[0], 0)
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM sessions").fetchone()[0], 1)    # only the other user's
+        self.assertIsNotNone(other.get("/api/session").json()["user"])
+        login = self.client.post("/api/auth/login", json={"email": "owner@example.test", "password": PASSWORD}, headers=H)
+        self.assertEqual(login.status_code, 401)                                             # the account is gone
+
+    def test_deletion_waits_for_a_running_scan(self):
+        self.sign_up()
+        uid = self.client.get("/api/session").json()
+        with closing(sqlite3.connect(self.store.path)) as db, db:
+            owner = db.execute("SELECT id FROM users").fetchone()[0]
+            db.execute("INSERT INTO runs (id, owner_id, created_at, tier, status, model_label, trace_sha256) "
+                       "VALUES (?,?,?,?,?,?,?)", ("a" * 32, owner, time.time(), "free", "running", "m", "x"))
+        r = self.delete()
+        self.assertEqual(r.status_code, 409)
+        self.assertIn("still running", r.json()["detail"])
+        self.assertIsNotNone(uid["user"])
+
+    def test_operator_can_erase_an_account_by_email(self):
+        self.sign_up()
+        run = lambda *a: subprocess.run([sys.executable, str(ROOT / "tools/arisec_admin.py"), "--data", self.tmp.name, *a],
+                                        capture_output=True, text=True)
+        self.assertNotEqual(run("delete", "owner@example.test").returncode, 0)              # needs --yes
+        self.assertIsNotNone(self.client.get("/api/session").json()["user"])
+        done = run("delete", "owner@example.test", "--yes")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIsNone(self.client.get("/api/session").json()["user"])
+        self.assertNotEqual(run("delete", "nobody@example.test", "--yes").returncode, 0)
+
+
+class PrivacyPageTests(unittest.TestCase):
+    def page(self, **kw):
+        with tempfile.TemporaryDirectory() as d:
+            asgi, app = create_app(data_dir=Path(d), public_origin=ORIGIN, secure_cookies=False, **kw)
+            with TestClient(asgi, base_url=ORIGIN) as c:
+                r = c.get("/privacy")
+            app.state.jobs.shutdown(5)
+        return r
+
+    def test_names_the_operator_and_escapes_their_details(self):
+        r = self.page(operator="Ada <script>", contact='ada@example.test"><b>')
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("Ada &lt;script&gt;", r.text)
+        self.assertNotIn("<script>", r.text.split("</title>")[1].replace('<script src=', ''))
+        self.assertIn('mailto:ada@example.test&quot;&gt;&lt;b&gt;', r.text)
+        self.assertNotIn("%%", r.text)
+        self.assertIn("content-security-policy", r.headers)
+
+    def test_unconfigured_page_says_so_rather_than_inventing_a_contact(self):
+        r = self.page()
+        self.assertIn("the operator of this Arisec installation", r.text)
+        self.assertNotIn("mailto:", r.text)
+
+    def test_public_server_refuses_to_start_without_operator_details(self):
+        r = ServerOptionTests.run_main(ServerOptionTests(), "--host", "0.0.0.0", "--port", "8123",
+                                       "--public-origin", "https://arisec.example")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("privacy notice", r.stderr)
 
 
 class FixPackTests(WebCase):

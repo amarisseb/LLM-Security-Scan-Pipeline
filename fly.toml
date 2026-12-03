@@ -1,0 +1,38 @@
+# Fly.io configuration for the public demo-only preview. See docs/DEPLOY.md.
+#
+# Personal details are NOT kept in this file. Set them as Fly secrets:
+#   fly secrets set ARISEC_OPERATOR="Your Name" ARISEC_CONTACT_EMAIL="you@example.com"
+app = "arisec-preview"
+primary_region = "lhr"            # London: account data stays in the UK region
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  ARISEC_PUBLIC_ORIGIN = "https://arisec-preview.fly.dev"
+  ARISEC_DEMO_ONLY = "1"
+  # The container is only reachable through Fly's proxy, which sets X-Forwarded-For.
+  ARISEC_FORWARDED_ALLOW_IPS = "*"
+
+# Accounts live in one SQLite file, so run exactly one machine with one volume.
+[mounts]
+  source = "arisec_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8000
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "15s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"

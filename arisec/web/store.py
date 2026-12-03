@@ -107,6 +107,25 @@ class Store:
             raise CredentialError("Email or password is incorrect.")
         return {"id": row["id"], "email": row["email"], "plan": row["plan"]}
 
+    def delete_user(self, user_id: str) -> None:
+        """Erase an account and everything it owns: scans, results, fix approvals and sessions.
+        Refused while one of its scans is still running, so no worker writes to a deleted account."""
+        with closing(self.connect()) as db, db:
+            if db.execute("SELECT 1 FROM runs WHERE owner_id=? AND status IN ('queued','running') LIMIT 1",
+                          (user_id,)).fetchone():
+                raise ValueError("a scan is still running")
+            for table, column in (("fix_approvals", "owner_id"), ("runs", "owner_id"), ("sessions", "user_id"),
+                                  ("users", "id")):
+                db.execute(f"DELETE FROM {table} WHERE {column}=?", (user_id,))
+
+    def delete_user_by_email(self, email: str) -> None:
+        """Operator only (tools/arisec_admin.py), for erasure requests that arrive by email."""
+        with closing(self.connect()) as db:
+            row = db.execute("SELECT id FROM users WHERE email=?", (email.strip().lower(),)).fetchone()
+        if row is None:
+            raise ValueError("no such account")
+        self.delete_user(row["id"])
+
     def set_plan(self, email: str, plan: str) -> None:
         """Operator only (tools/arisec_admin.py). Never reachable from a request."""
         if plan not in PLANS:

@@ -17,6 +17,8 @@ WORKDIR /app
 COPY requirements.txt constraints.txt ./
 RUN pip install -r requirements.txt -c constraints.txt
 COPY arisec ./arisec
+# Operator commands (grant a plan, erase an account), run with `python tools/arisec_admin.py --data /data ...`
+COPY tools/arisec_admin.py ./tools/
 
 # Run as an unprivileged user; the only writable place is the data volume.
 RUN useradd --system --uid 10001 --home-dir /nonexistent --shell /usr/sbin/nologin arisec \

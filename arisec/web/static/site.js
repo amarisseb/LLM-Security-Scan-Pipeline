@@ -111,7 +111,8 @@
       mode = m;
       $("mode-login").setAttribute("aria-pressed", String(m === "login")); $("mode-signup").setAttribute("aria-pressed", String(m === "signup"));
       $("auth-title").textContent = m === "login" ? "Sign in to Arisec" : "Get your free scan";
-      $("auth-sub").textContent = m === "login" ? "Welcome back." : "Create an account to scan your own AI. No card needed.";
+      $("auth-sub").textContent = m === "login" ? "Welcome back." : "Create an account to run your free scan. No card needed.";
+      if ($("signup-privacy")) $("signup-privacy").hidden = m === "login";
       $("auth-submit").textContent = m === "login" ? "Sign in" : "Create account";
       $("password").setAttribute("autocomplete", m === "login" ? "current-password" : "new-password");
       $("pw-hint").hidden = m === "login"; $("signup-perks").hidden = m === "login"; $("auth-error").textContent = "";

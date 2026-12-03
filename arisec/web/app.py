@@ -6,6 +6,7 @@ keys only ever live inside the check's worker.
 """
 from __future__ import annotations
 
+import html
 import ipaddress
 import json
 import re
@@ -80,8 +81,22 @@ DEMO_ONLY_DETAIL = ("This site is a preview: it only scans the example app with 
                     "Scanning your own AI is not open yet.")
 
 
+class _DeleteAccount(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    password: str = Field(max_length=256)
+    confirm: StrictBool
+
+
+def _privacy_page(operator: str | None, contact: str | None) -> bytes:
+    page = (HERE / "pages" / "privacy.html").read_text(encoding="utf-8")
+    who = html.escape(operator or "the operator of this Arisec installation")
+    mail = (f'<a href="mailto:{html.escape(contact, quote=True)}">{html.escape(contact)}</a>' if contact
+            else "the contact address the operator of this installation gives you")
+    return page.replace("%%OPERATOR%%", who).replace("%%CONTACT%%", mail).encode("utf-8")
+
+
 def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, local_lab: dict | None = None,
-               extra_origins=(), demo_only: bool = False):
+               extra_origins=(), demo_only: bool = False, operator: str | None = None, contact: str | None = None):
     """demo_only: a public preview. Only the simulated demo AI runs, so the server never calls a model
     provider, never receives an API key and never stores a customer's request."""
     if demo_only and local_lab:
@@ -125,6 +140,12 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         app.add_api_route(route, page, methods=["GET"], include_in_schema=False)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
+    privacy = _privacy_page(operator, contact)
+
+    @app.get("/privacy", include_in_schema=False)
+    def privacy_page():
+        return Response(privacy, media_type="text/html; charset=utf-8")
+
     # --- session & accounts ---------------------------------------------------
     @app.get("/api/session")
     def session(request: Request):
@@ -158,6 +179,24 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
             return _signed_in(store.authenticate(body.email, body.password))
         except CredentialError as exc:
             raise HTTPException(401, str(exc)) from None
+
+    @app.post("/api/account/delete")
+    async def delete_account(request: Request):
+        u = user(request)
+        body = await parse(request, _DeleteAccount)
+        if body.confirm is not True:
+            raise HTTPException(422, "Confirm that you want to delete your account.")
+        try:
+            store.authenticate(u["email"], body.password)
+        except CredentialError:
+            raise HTTPException(401, "That password is not correct.") from None
+        try:
+            store.delete_user(u["id"])
+        except ValueError:
+            raise HTTPException(409, "A scan is still running. Wait for it to finish, then delete your account.") from None
+        response = JSONResponse({"user": None, "deleted": True})
+        response.headers["set-cookie"] = session_cookie("", secure=secure_cookies, clear=True)
+        return response
 
     @app.post("/api/auth/logout")
     def logout(request: Request):

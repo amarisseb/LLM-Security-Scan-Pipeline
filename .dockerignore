@@ -3,5 +3,6 @@
 !requirements.txt
 !constraints.txt
 !arisec/
+!tools/arisec_admin.py
 arisec/**/__pycache__
 arisec/**/*.pyc

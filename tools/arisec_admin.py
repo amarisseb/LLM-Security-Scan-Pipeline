@@ -2,6 +2,7 @@
 
     python tools/arisec_admin.py grant someone@example.com agent
     python tools/arisec_admin.py grant someone@example.com report
+    python tools/arisec_admin.py delete someone@example.com --yes     (an erasure request)
 """
 import argparse
 import sys
@@ -20,9 +21,25 @@ def main():
     grant = sub.add_parser("grant", help="set an account's tier")
     grant.add_argument("email")
     grant.add_argument("plan", choices=PLANS)
+    delete = sub.add_parser("delete", help="erase an account and all its scans")
+    delete.add_argument("email")
+    delete.add_argument("--yes", action="store_true", help="confirm: this cannot be undone")
     args = parser.parse_args()
+    store = Store(args.data / "arisec.sqlite3")
+    if args.command == "delete":
+        if not args.yes:
+            print("Nothing deleted. Add --yes to confirm: this permanently erases the account and its scans.",
+                  file=sys.stderr)
+            return 1
+        try:
+            store.delete_user_by_email(args.email)
+        except ValueError as exc:
+            print(f"Not deleted: {exc}.", file=sys.stderr)
+            return 1
+        print(f"{args.email} and all of its scans have been deleted.")
+        return 0
     try:
-        Store(args.data / "arisec.sqlite3").set_plan(args.email, args.plan)
+        store.set_plan(args.email, args.plan)
     except ValueError as exc:
         print(f"Not changed: {exc}.", file=sys.stderr)
         return 1

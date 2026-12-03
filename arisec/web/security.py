@@ -89,7 +89,7 @@ class SecurityMiddleware:
         if not self.requests.allow(peer):
             await reject(429, "Too many requests. Wait a minute and try again.")
             return
-        if path in ("/api/auth/login", "/api/auth/signup") and not self.auth.allow(peer):
+        if path in ("/api/auth/login", "/api/auth/signup", "/api/account/delete") and not self.auth.allow(peer):
             await reject(429, "Too many sign-in attempts. Wait a minute and try again.")
             return
         length = headers.get(b"content-length")

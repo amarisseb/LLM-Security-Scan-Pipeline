@@ -26,7 +26,7 @@ SITE_HEADER = """<header class="site-header"><div class="container">
 </div></header>"""
 
 SITE_FOOTER = """<footer class="site-footer"><div class="container between">
-  <span>© Arisec · Security testing for AI assistants</span>
+  <span>© Arisec · Security testing for the AI in your product · <a href="/privacy">Privacy</a></span>
   <span>Scans use fake customer data and a test mail address. Results describe the AI and request tested, not a guarantee.</span>
 </div></footer>"""
 
@@ -232,12 +232,58 @@ SIGNIN = SITE_HEADER + """
       <button class="btn lg" type="submit" id="auth-submit">Sign in</button>
     </form>
     <ul class="check-list small" id="signup-perks" hidden>
-      <li data-icon="check">One free scan of your own AI</li>
+      <li data-icon="check">A free scan with a full report</li>
       <li data-icon="check">A vulnerability report with evidence</li>
       <li data-icon="check">No card needed</li>
     </ul>
+    <p class="small faint" id="signup-privacy" hidden>By creating an account you agree to how we handle your data, set out in our <a href="/privacy">privacy notice</a>.</p>
   </div>
 </main>"""
+
+# %%OPERATOR%% and %%CONTACT%% are filled in by the server from ARISEC_OPERATOR and ARISEC_CONTACT_EMAIL.
+PRIVACY = SITE_HEADER + """
+<main id="main" class="container">
+  <section class="section prose">
+    <div class="section-head"><h1>Privacy notice</h1><p>Last updated 3 December 2026</p></div>
+
+    <h2>Who we are</h2>
+    <p>Arisec is run by %%OPERATOR%%, who is responsible for your personal data on this site. Contact: %%CONTACT%%.</p>
+
+    <h2>What we collect</h2>
+    <ul>
+      <li><strong>Your account:</strong> your email address and your password. We never store the password itself, only a one-way scrypt hash of it.</li>
+      <li><strong>Your sign-in session:</strong> a random session code, stored only as a hash, which expires after 7 days or when you sign out.</li>
+      <li><strong>Your scans:</strong> the name you give each scan, the request it tested, the results and report, and, on the Agent plan, a record of who approved which fix and when.</li>
+    </ul>
+    <p>On this preview site, scans only use Arisec's example app and its simulated demo AI, so they contain no data of yours beyond the scan's name.</p>
+
+    <h2>What we don't do</h2>
+    <ul>
+      <li>No advertising, analytics or tracking cookies, and we don't sell or share your data for marketing.</li>
+      <li>We use one cookie, which keeps you signed in. It is strictly necessary, so it doesn't need your consent.</li>
+      <li>Your internet address is used for a few seconds at a time to limit abusive traffic. Arisec does not store it.</li>
+    </ul>
+
+    <h2>Why we use it</h2>
+    <p>We use your data to provide your account and your scans (performing our agreement with you), and to keep the service secure and prevent abuse (our legitimate interest in running a safe service).</p>
+
+    <h2>Who else handles it</h2>
+    <p>The site is hosted by Fly.io, which stores and processes the data on our behalf in its London region. Fly.io is a US company, so some processing may involve transfers to the US under its data processing terms. We don't share your data with anyone else unless the law requires it.</p>
+
+    <h2>How long we keep it</h2>
+    <p>We keep your account and scans until you delete your account. Deleting it removes your account, scans, results, fix approvals and sessions straight away. Any backup copies are overwritten within 30 days.</p>
+
+    <h2>Your rights</h2>
+    <p>You can ask for a copy of your data, ask us to correct it, object to how we use it, or have it erased. You can delete your account yourself at any time from the <strong>Plan</strong> page in your workspace, or contact us. If you're unhappy with how we handle your data, you can complain to the UK Information Commissioner's Office at <a href="https://ico.org.uk/make-a-complaint/">ico.org.uk</a>.</p>
+
+    <h2>Children</h2>
+    <p>Arisec is a tool for businesses and isn't intended for anyone under 18.</p>
+
+    <h2>Changes</h2>
+    <p>If we change how we handle your data, we'll update this page and its date.</p>
+  </section>
+</main>
+""" + SITE_FOOTER
 
 APP = """<div class="app">
   <aside class="sidebar" id="sidebar" aria-label="Workspace">
@@ -266,6 +312,7 @@ PAGES = {
     "plans.html": ("Plans · Arisec", PLANS, ["site.js"]),
     "signin.html": ("Sign in · Arisec", SIGNIN, ["site.js"]),
     "app.html": ("Arisec", APP, ["report.js", "app.js"]),
+    "privacy.html": ("Privacy · Arisec", PRIVACY, ["site.js"]),
 }
 
 

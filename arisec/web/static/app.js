@@ -392,6 +392,29 @@
     });
     view.appendChild(grid);
     if (session.user.plan !== "agent") view.appendChild(add(el("div", "callout"), icon("info"), el("p", "", "Report and Agent are set up by the Arisec team after a short call about your application and your permission to test it. Nothing is charged inside the app.")));
+    view.appendChild(deleteAccount());
+  }
+
+  function deleteAccount() {
+    var pw = el("input", "input"), sure = el("input"), go = U.button("Delete my account", "danger"), err = el("p", "error-text");
+    pw.type = "password"; pw.id = "delete-password"; pw.autocomplete = "current-password"; sure.type = "checkbox"; sure.id = "delete-confirm";
+    err.setAttribute("role", "alert");
+    var box = add(el("details", "panel danger-zone"), el("summary", "", "Delete your account"),
+      add(el("div", "stack"),
+        el("p", "muted small", "This permanently deletes your account, every scan and report, and any fix approvals. It can't be undone."),
+        add(el("label", "field"), el("span", "lbl", "Your password"), pw),
+        add(el("label", "checkbox"), sure, el("span", "", "I understand this can't be undone.")),
+        add(el("div", "row"), go), err));
+    go.addEventListener("click", function () {
+      err.textContent = "";
+      if (!sure.checked) { err.textContent = "Tick the box to confirm."; return; }
+      if (!pw.value) { err.textContent = "Enter your password."; return; }
+      go.disabled = true;
+      U.api("/api/account/delete", { method: "POST", body: { password: pw.value, confirm: true } })
+        .then(function () { pw.value = ""; location.href = "/?deleted"; })
+        .catch(function (e) { err.textContent = e.message; go.disabled = false; });
+    });
+    return box;
   }
 
   function route() {

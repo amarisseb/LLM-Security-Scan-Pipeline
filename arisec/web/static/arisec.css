@@ -447,3 +447,13 @@ pre.fix-code { max-height: 420px; overflow: auto; }
 .family-icon { width: 36px; height: 36px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--subtle); display: grid; place-items: center; }
 @media (max-width: 900px) { .families-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 560px) { .families-grid { grid-template-columns: 1fr; } }
+.prose { max-width: 720px; }
+.prose h2 { font-size: 1.15rem; margin: 28px 0 8px; }
+.prose p, .prose li { color: var(--text-2); line-height: 1.65; }
+.prose ul { padding-left: 1.2em; display: grid; gap: 6px; }
+.prose a, .site-footer a, #signup-privacy a { text-decoration: underline; text-underline-offset: 2px; }
+.btn.danger { background: var(--critical); color: #fff; }
+.btn.danger:hover { background: var(--critical); filter: brightness(0.92); }
+.danger-zone { margin-top: 24px; padding: 16px 20px; border-color: var(--critical-border); }
+.danger-zone summary { cursor: pointer; font-weight: 600; color: var(--critical); }
+.danger-zone .stack { margin-top: 12px; max-width: 420px; }

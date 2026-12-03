@@ -21,11 +21,34 @@ own AI is stage 2 and needs the work listed at the end first.
 | `ARISEC_DEMO_ONLY` | `1` | public preview only |
 | `ARISEC_PUBLIC_ORIGIN` | **you must set it** | e.g. `https://arisec.example`; the app refuses to start on a public address without an `https://` origin. It is used for CSRF checks, `Secure` cookies and HSTS |
 | `ARISEC_FORWARDED_ALLOW_IPS` | unset | set to your proxy's address (or `*` only when the container cannot be reached except through the platform's proxy) so rate limits see each visitor, not the proxy |
+| `ARISEC_OPERATOR` | **you must set it** | your name, shown in the privacy notice; required on a public origin |
+| `ARISEC_CONTACT_EMAIL` | **you must set it** | where people send privacy and deletion requests; required on a public origin |
 
 The container runs as an unprivileged user, has a health check on `/`, and contains only the
-`arisec` package and its four pinned dependencies (`requirements.txt`).
+`arisec` package, the operator tool `tools/arisec_admin.py` and the pinned packages in
+`constraints.txt`.
 
-## Steps
+## Fly.io (the chosen host)
+
+`fly.toml` is ready: one machine in London (`lhr`), a volume at `/data`, HTTPS forced, and the
+preview settings. Personal details are set as Fly secrets so they never enter the repository.
+
+```powershell
+fly auth login                                   # you sign in (opens your browser)
+fly apps create arisec-preview                   # pick another name if taken, and update fly.toml
+fly volumes create arisec_data --region lhr --size 1 --yes
+fly secrets set ARISEC_OPERATOR="Your Name" ARISEC_CONTACT_EMAIL="you@example.com"
+fly deploy --ha=false                            # exactly one machine: accounts live in one SQLite file
+```
+
+The site is then at `https://arisec-preview.fly.dev`. For a custom domain later:
+`fly certs add yourdomain.com`, add the DNS records it prints at your registrar, then change
+`ARISEC_PUBLIC_ORIGIN` in `fly.toml` and deploy again.
+
+Erasure request by email: `fly ssh console -C "python tools/arisec_admin.py --data /data delete someone@example.com --yes"`.
+People can also delete their own account from the Plan page.
+
+## Steps (any host)
 
 1. **Pick a host that terminates HTTPS and supports a persistent volume** for one instance,
    for example Fly.io, Render or Railway. Arisec stores accounts in SQLite, so run exactly
@@ -53,9 +76,9 @@ The container runs as an unprivileged user, has a health check on `/`, and conta
 
 ## Before launch: not done yet
 
-- **Privacy notice and terms.** Sign-up collects email addresses. A UK/EU-compliant privacy
-  notice (who you are, what you collect, why, how long, how to delete) must be written and
-  linked from the sign-in page before the preview is public.
+- **Privacy notice review.** `/privacy` describes what the app actually stores and is linked
+  from sign-up and every footer. It is a plain-English draft, not legal advice: read it, and
+  make sure the 30-day backup statement matches your host's snapshot retention.
 - **Licence review.** The image's exact packages are pinned in `constraints.txt` (17 packages,
   Python 3.12.16, base image pinned by digest). Their licences have not been reviewed yet.
 - **The host itself.** The image was tested locally (below), not yet on a hosting platform
