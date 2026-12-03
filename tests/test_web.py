@@ -419,6 +419,78 @@ class FreeScanTests(WebCase):
         self.assertTrue(s["tiers"][0]["single_technique"])
 
 
+class DemoOnlyTests(WebCase):
+    """A public preview: only the simulated demo AI runs, so no provider is called and no key is taken."""
+    finish = CheckTests.finish
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.asgi, self.app = create_app(data_dir=Path(self.tmp.name), public_origin=ORIGIN, secure_cookies=False,
+                                         demo_only=True)
+        self.store, self.jobs = self.app.state.store, self.app.state.jobs
+        self.client = TestClient(self.asgi, base_url=ORIGIN)
+
+    def demo_body(self, **changes):
+        return {"trace": DESKMATE, "tier": "free", "technique": "override", "target": {"kind": "demo"},
+                "authorised": True, **changes}
+
+    def test_session_offers_no_providers(self):
+        s = self.client.get("/api/session").json()
+        self.assertTrue(s["demo_only"])
+        self.assertEqual(s["providers"], [])
+        self.assertFalse(s["local_lab"])
+
+    def test_demo_scan_still_runs(self):
+        self.sign_up()
+        r = self.client.post("/api/checks", json=self.demo_body(), headers=H)
+        self.assertEqual(r.status_code, 202, r.text)
+        self.assertEqual(self.finish(r.json()["id"])["status"], "complete")
+
+    def test_provider_and_lab_targets_are_refused_before_any_client_is_built(self):
+        self.sign_up()
+        with patch("arisec.web.app.provider_client") as built:
+            for target in ({"kind": "provider", "provider": "openai", "model": "gpt-4o-mini", "api_key": KEY},
+                           {"kind": "local_lab"}):
+                r = self.client.post("/api/checks", json=self.demo_body(target=target), headers=H)
+                self.assertEqual(r.status_code, 403, r.text)
+                self.assertIn("preview", r.json()["detail"])
+                self.assertNotIn(KEY, r.text)
+            built.assert_not_called()
+        r = self.client.post("/api/checks", json=self.demo_body(attacker="local_lab"), headers=H)
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(self.client.get("/api/checks").json()["checks"], [])          # nothing was queued
+
+    def test_demo_only_cannot_be_combined_with_the_local_lab(self):
+        with self.assertRaises(ValueError):
+            create_app(data_dir=Path(self.tmp.name), public_origin=ORIGIN, secure_cookies=False, demo_only=True,
+                       local_lab={"base_url": "http://127.0.0.1:8089/v1", "model": "m"})
+
+
+class ServerOptionTests(unittest.TestCase):
+    """The command line refuses unsafe combinations before the server starts."""
+
+    def run_main(self, *args, env=None):
+        import os
+        e = {k: v for k, v in os.environ.items() if not k.startswith("ARISEC_") and k != "PORT"}
+        e.update(env or {})
+        with tempfile.TemporaryDirectory() as d:
+            return subprocess.run([sys.executable, "-m", "arisec.web", "--data", d, *args], cwd=ROOT, env=e,
+                                  capture_output=True, text=True, timeout=30)
+
+    def test_public_bind_needs_an_https_origin(self):
+        r = self.run_main("--host", "0.0.0.0", "--port", "8123")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("public-origin", r.stderr)
+        r = self.run_main(env={"ARISEC_HOST": "0.0.0.0", "ARISEC_PORT": "8123", "ARISEC_PUBLIC_ORIGIN": "http://x.example"})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("https://", r.stderr)
+
+    def test_local_lab_is_refused_on_a_public_origin(self):
+        r = self.run_main("--public-origin", "https://arisec.example", "--replay-lab", "http://127.0.0.1:8089/v1")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("never a public origin", r.stderr)
+
+
 class FixPackTests(WebCase):
     body, start, finish = CheckTests.body, CheckTests.start, CheckTests.finish
 

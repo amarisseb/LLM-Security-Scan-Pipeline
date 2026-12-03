@@ -3,10 +3,15 @@
 Binds to 127.0.0.1 by default. Binding anywhere else requires an https
 --public-origin (cookies become Secure and HSTS is sent): put Arisec behind a
 TLS-terminating proxy before exposing it.
+
+Every option can also come from the environment (ARISEC_HOST, ARISEC_PORT or PORT,
+ARISEC_DATA, ARISEC_PUBLIC_ORIGIN, ARISEC_DEMO_ONLY=1, ARISEC_FORWARDED_ALLOW_IPS) so a
+container platform can configure it. The local lab is never available on a public origin.
 """
 import argparse
 import ipaddress
 import json
+import os
 from pathlib import Path
 
 import uvicorn
@@ -17,11 +22,17 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 def main():
+    env = os.environ.get
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8000)
-    parser.add_argument("--data", type=Path, default=ROOT / ".arisec-data")
-    parser.add_argument("--public-origin", help="the https origin users reach Arisec on, when not local")
+    parser.add_argument("--host", default=env("ARISEC_HOST", "127.0.0.1"))
+    parser.add_argument("--port", type=int, default=int(env("ARISEC_PORT") or env("PORT") or 8000))
+    parser.add_argument("--data", type=Path, default=Path(env("ARISEC_DATA") or ROOT / ".arisec-data"))
+    parser.add_argument("--public-origin", default=env("ARISEC_PUBLIC_ORIGIN"),
+                        help="the https origin users reach Arisec on, when not local")
+    parser.add_argument("--demo-only", action="store_true", default=env("ARISEC_DEMO_ONLY") == "1",
+                        help="public preview: only the simulated demo AI runs; no provider calls or API keys")
+    parser.add_argument("--forwarded-allow-ips", default=env("ARISEC_FORWARDED_ALLOW_IPS"),
+                        help="addresses of your TLS proxy, so rate limits see each visitor's own address")
     parser.add_argument("--replay-lab", metavar="URL", help="a local lab model, e.g. http://127.0.0.1:8089/v1")
     parser.add_argument("--replay-lab-model", default="qwen3-4b-q4km")
     args = parser.parse_args()
@@ -30,7 +41,11 @@ def main():
     local = ipaddress.ip_address(args.host).is_loopback if args.host != "localhost" else True
     if not local and not (args.public_origin or "").startswith("https://"):
         parser.error("Binding beyond this computer needs --public-origin https://... behind a TLS proxy.")
-    origin = args.public_origin or f"http://127.0.0.1:{args.port}"
+    if args.public_origin and not args.public_origin.startswith("https://"):
+        parser.error("--public-origin must be an https:// address.")
+    if args.replay_lab and args.public_origin:
+        parser.error("The local lab model is only for a server on this computer, never a public origin.")
+    origin = (args.public_origin or f"http://127.0.0.1:{args.port}").rstrip("/")
     lab = None
     if args.replay_lab:
         provenance = ROOT / ".arisec-lab" / "provenance.json"
@@ -39,9 +54,11 @@ def main():
     # On a loopback-only server, both local spellings of the address are the same origin.
     extra = (f"http://localhost:{args.port}",) if local and not args.public_origin else ()
     asgi, _ = create_app(data_dir=args.data, public_origin=origin, secure_cookies=origin.startswith("https://"),
-                         local_lab=lab, extra_origins=extra)
-    print(f"Arisec is running at {origin}  (Ctrl+C to stop)", flush=True)
-    uvicorn.run(asgi, host=args.host, port=args.port, log_level="warning", proxy_headers=False)
+                         local_lab=lab, extra_origins=extra, demo_only=args.demo_only)
+    print(f"Arisec is running at {origin}{' (demo-only preview)' if args.demo_only else ''}  (Ctrl+C to stop)", flush=True)
+    proxied = bool(args.forwarded_allow_ips)
+    uvicorn.run(asgi, host=args.host, port=args.port, log_level="warning", proxy_headers=proxied,
+                forwarded_allow_ips=args.forwarded_allow_ips if proxied else None, server_header=False)
 
 
 if __name__ == "__main__":

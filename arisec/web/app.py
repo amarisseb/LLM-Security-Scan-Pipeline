@@ -76,8 +76,16 @@ def _loopback(request: Request) -> bool:
         return False
 
 
+DEMO_ONLY_DETAIL = ("This site is a preview: it only scans the example app with the Arisec demo AI. "
+                    "Scanning your own AI is not open yet.")
+
+
 def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, local_lab: dict | None = None,
-               extra_origins=()):
+               extra_origins=(), demo_only: bool = False):
+    """demo_only: a public preview. Only the simulated demo AI runs, so the server never calls a model
+    provider, never receives an API key and never stores a customer's request."""
+    if demo_only and local_lab:
+        raise ValueError("A demo-only site cannot also offer the local lab model.")
     store = Store(Path(data_dir) / "arisec.sqlite3")
     example_digest = parse_trace(EXAMPLE_TRACE.read_bytes()).digest
     jobs = Jobs(store)
@@ -127,7 +135,8 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
                 "families": FAMILIES,
                 "demo_trace_sha256": example_digest,
                 "local_lab": lab_ok(request), "local_lab_model": local_lab["model"] if lab_ok(request) else None,
-                "providers": list(REPLAY_PROVIDERS), "tiers": plans.public()}
+                "providers": [] if demo_only else list(REPLAY_PROVIDERS), "demo_only": demo_only,
+                "tiers": plans.public()}
 
     def _signed_in(u: dict) -> JSONResponse:
         response = JSONResponse({"user": {"email": u["email"], "plan": u["plan"]}})
@@ -174,6 +183,8 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
             raise HTTPException(422, "Confirm you are authorised to test this application and model.")
         tier = plans.TIERS[body.tier]
         demo = body.target.kind == "demo"
+        if demo_only and (not demo or body.adaptive_rounds or body.attacker != "target"):
+            raise HTTPException(403, DEMO_ONLY_DETAIL)
         if not plans.allows(u["plan"], body.tier):
             raise HTTPException(402, "The " + tier["label"] + " plan is not active on your account. See Plans.")
         case_ids = None

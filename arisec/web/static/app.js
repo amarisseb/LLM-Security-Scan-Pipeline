@@ -226,7 +226,8 @@
         el("li", "", "In your test environment, wrap your AI client: client = capture(OpenAI(), path=\"traces.jsonl\")."),
         el("li", "", "Use your app once as a customer would, then upload traces.jsonl here.")),
         el("p", "", "The file only contains what your app sent to the AI, with keys removed. Not ready yet? Try our example app.")));
-    add(s1.querySelector(".content"), drop, help, pickField, textField, add(el("div", "row"), analyse), err1, result1);
+    var previewNote = session.demo_only ? add(el("div", "callout"), icon("info"), el("p", "", "This site is a preview. You can run a full scan of the example app against the Arisec demo AI, a simulated chatbot. Scanning your own AI is coming soon.")) : null;
+    add(s1.querySelector(".content"), previewNote, drop, help, pickField, textField, add(el("div", "row"), analyse), err1, result1);
     var lines = [];
     file.addEventListener("change", function () {
       var f = file.files[0]; if (!f) return;
@@ -253,6 +254,7 @@
       try { traceDoc = JSON.parse(text.value); } catch (e) { err1.textContent = text.value.trim() ? "That is not valid JSON." : "Add a request first."; return; }
       analyse.disabled = true;
       U.api("/api/inventory", { method: "POST", body: traceDoc }).then(function (inv) {
+        if (session.demo_only && inv.trace_sha256 !== session.demo_trace_sha256) { inventory = null; err1.textContent = "This site is a preview, so it only scans the example app. Click “Use the Deskmate example” to try it."; return; }
         inventory = inv; result1.textContent = "";
         var crit = inv.paths.filter(function (p) { return p.priority === "critical"; }).length;
         var tools = el("div", "row");
