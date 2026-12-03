@@ -11,8 +11,8 @@ primary_region = "lhr"            # London: account data stays in the UK region
 [env]
   ARISEC_PUBLIC_ORIGIN = "https://arisec-preview.fly.dev"
   ARISEC_DEMO_ONLY = "1"
-  # The container is only reachable through Fly's proxy, which sets X-Forwarded-For.
-  ARISEC_FORWARDED_ALLOW_IPS = "*"
+  # One proxy (Fly's) sits in front and appends the visitor's address to X-Forwarded-For.
+  ARISEC_PROXY_HOPS = "1"
 
 # Accounts live in one SQLite file, so run exactly one machine with one volume.
 [mounts]

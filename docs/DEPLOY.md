@@ -20,7 +20,7 @@ own AI is stage 2 and needs the work listed at the end first.
 | `ARISEC_DATA` | `/data` | the only writable place; mount a volume here |
 | `ARISEC_DEMO_ONLY` | `1` | public preview only |
 | `ARISEC_PUBLIC_ORIGIN` | **you must set it** | e.g. `https://arisec.example`; the app refuses to start on a public address without an `https://` origin. It is used for CSRF checks, `Secure` cookies and HSTS |
-| `ARISEC_FORWARDED_ALLOW_IPS` | unset | set to your proxy's address (or `*` only when the container cannot be reached except through the platform's proxy) so rate limits see each visitor, not the proxy |
+| `ARISEC_PROXY_HOPS` | `0` | the number of proxies in front of the app (`1` on Fly.io), so rate limits see each visitor, not the proxy. Arisec takes the address the outermost proxy appended to `X-Forwarded-For` and ignores anything the visitor wrote further left |
 | `ARISEC_OPERATOR` | **you must set it** | your name, shown in the privacy notice; required on a public origin |
 | `ARISEC_CONTACT_EMAIL` | **you must set it** | where people send privacy and deletion requests; required on a public origin |
 
@@ -55,7 +55,7 @@ People can also delete their own account from the Plan page.
    **one instance** with one volume.
 2. **Build and deploy the image** from this repository's `Dockerfile`. Mount a volume at
    `/data`. Set `ARISEC_PUBLIC_ORIGIN=https://<your domain>` and
-   `ARISEC_FORWARDED_ALLOW_IPS` as above.
+   `ARISEC_PROXY_HOPS` as above.
 3. **Point the domain** at the host (the host's instructions give the DNS records) and wait
    for its HTTPS certificate. Open `https://<your domain>` and check the padlock.
 4. **Smoke test** (about five minutes):

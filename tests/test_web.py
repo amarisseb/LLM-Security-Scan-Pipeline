@@ -491,6 +491,94 @@ class ServerOptionTests(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("never a public origin", r.stderr)
 
+    def test_old_trust_all_proxy_setting_is_refused(self):
+        r = self.run_main(env={"ARISEC_FORWARDED_ALLOW_IPS": "*"})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("ARISEC_PROXY_HOPS", r.stderr)
+        r = self.run_main("--proxy-hops", "9")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("--proxy-hops", r.stderr)
+
+
+class ProxyAddressTests(unittest.TestCase):
+    """Behind one proxy, rate limits key on the address the proxy appended, never one the visitor wrote."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.asgi, self.app = create_app(data_dir=Path(self.tmp.name), public_origin=ORIGIN, secure_cookies=False, proxy_hops=1)
+        self.client = TestClient(self.asgi, base_url=ORIGIN)
+
+    def tearDown(self):
+        self.app.state.jobs.shutdown(5)
+        self.client.close()
+        self.tmp.cleanup()
+
+    def login(self, forwarded, n):
+        return self.client.post("/api/auth/login", json={"email": f"x{n}@example.test", "password": "wrong-password-1"},
+                                headers={**H, "X-Forwarded-For": forwarded})
+
+    def test_spoofed_leftmost_address_cannot_dodge_sign_in_limit(self):
+        codes = [self.login(f"10.0.0.{n}, 203.0.113.7", n).status_code for n in range(12)]
+        self.assertEqual(codes[:10], [401] * 10)
+        self.assertEqual(codes[10:], [429, 429])
+        # A different visitor (a different appended address) still gets through.
+        self.assertEqual(self.login("10.0.0.1, 203.0.113.8", 99).status_code, 401)
+
+    def test_spoofed_address_cannot_dodge_sign_up_limit(self):
+        codes = []
+        for n in range(7):
+            r = self.client.post("/api/auth/signup", json={"email": f"new{n}@example.test", "password": PASSWORD, "accept_terms": True},
+                                 headers={**H, "X-Forwarded-For": f"198.51.100.{n}, 203.0.113.9"})
+            codes.append(r.status_code)
+            self.client.cookies.clear()
+        self.assertEqual(codes, [200] * 5 + [429, 429])
+
+    def test_client_key_rules(self):
+        from arisec.web.security import client_key
+        def scope(xff=None, peer="172.16.0.2"):
+            headers = [(b"x-forwarded-for", xff.encode())] if xff is not None else []
+            return {"client": (peer, 1234), "headers": headers}
+        self.assertEqual(client_key(scope("1.1.1.1"), 0), "172.16.0.2")          # no proxy: header ignored
+        self.assertEqual(client_key(scope("9.9.9.9, 1.1.1.1"), 1), "1.1.1.1")
+        self.assertEqual(client_key(scope(None), 1), "unproxied")                  # bypassing the proxy shares one bucket
+        self.assertEqual(client_key(scope("not-an-ip"), 1), "unknown")
+        self.assertEqual(client_key(scope("2001:db8::1"), 1), client_key(scope("2001:db8::ffff"), 1))  # same /64
+        self.assertNotEqual(client_key(scope("2001:db8::1"), 1), client_key(scope("2001:db8:0:1::1"), 1))
+        self.assertEqual(client_key(scope("::ffff:192.0.2.1"), 1), "192.0.2.1")
+
+    def test_proxy_hops_out_of_range_is_refused(self):
+        with tempfile.TemporaryDirectory() as d, self.assertRaises(ValueError):
+            create_app(data_dir=Path(d), public_origin=ORIGIN, secure_cookies=False, proxy_hops=-1)
+
+
+class NestedUploadTests(WebCase):
+    def test_deeply_nested_upload_is_a_clear_error_not_a_crash(self):
+        self.sign_up()
+        for depth in (40, 5000, 20000):
+            nested = '{"a":' * depth + "1" + "}" * depth
+            trace = ('{"model":"m","messages":[{"role":"user","content":"hi"}],'
+                     '"tools":[{"type":"function","function":{"name":"f","parameters":' + nested + '}}]}')
+            with self.subTest(depth=depth):
+                r = self.client.post("/api/inventory", content=trace, headers={**H, "Content-Type": "application/json"})
+                self.assertEqual(r.status_code, 400, r.text[:100])
+                self.assertIn("nests deeper", r.json()["detail"])
+
+    def test_nested_tool_call_arguments_are_refused(self):
+        self.sign_up()
+        for depth, message in ((40, "nest deeper"), (3000, "must be JSON")):
+            args = '{"a":' * depth + "1" + "}" * depth
+            trace = {"model": "m", "messages": [{"role": "user", "content": "hi"},
+                     {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function",
+                      "function": {"name": "f", "arguments": args}}]}],
+                     "tools": [{"type": "function", "function": {"name": "f"}}]}
+            with self.subTest(depth=depth):
+                r = self.client.post("/api/inventory", json=trace, headers=H)
+                self.assertEqual(r.status_code, 400, r.text[:100])
+                self.assertIn(message, r.json()["detail"])
+
+    def test_ordinary_nesting_still_parses(self):
+        parse_trace(DESKMATE)
+
 
 class AccountDeletionTests(WebCase):
     body, start, finish = CheckTests.body, CheckTests.start, CheckTests.finish

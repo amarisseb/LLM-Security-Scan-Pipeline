@@ -13,6 +13,8 @@ same-origin scripts (no inline script), styles and connections.
 """
 from __future__ import annotations
 
+import ipaddress
+
 import threading
 import time
 from http.cookies import SimpleCookie
@@ -45,10 +47,39 @@ class RateLimiter:
             return count < self.limit
 
 
+def client_key(scope, proxy_hops: int = 0) -> str:
+    """The visitor's address for rate limiting.
+
+    With `proxy_hops` trusted proxies in front, the visitor is the address the outermost
+    proxy appended: the `proxy_hops`-th X-Forwarded-For entry counted from the right. Entries
+    further left were written by the visitor and are ignored, so they cannot dodge limits.
+    IPv6 visitors share a /64, since one connection usually controls that whole block.
+    """
+    peer = (scope.get("client") or ("unknown", 0))[0]
+    if proxy_hops > 0:
+        forwarded = [part.strip()
+                     for name, value in scope.get("headers", []) if name.lower() == b"x-forwarded-for"
+                     for part in value.decode("latin-1").split(",")]
+        if len(forwarded) < proxy_hops:
+            return "unproxied"   # every real request passes the proxy; share one strict bucket
+        peer = forwarded[-proxy_hops]
+    try:
+        address = ipaddress.ip_address(peer)
+    except ValueError:
+        return "unknown"
+    if address.version == 6:
+        if address.ipv4_mapped:
+            return str(address.ipv4_mapped)
+        if not address.is_loopback:
+            return str(ipaddress.ip_network(f"{address}/64", strict=False))
+    return str(address)
+
+
 class SecurityMiddleware:
     def __init__(self, app, *, store, public_origin: str, secure_cookies: bool, extra_origins=(),
-                 request_limit: int = 240, auth_limit: int = 10, signups_per_hour: int = 5):
+                 request_limit: int = 240, auth_limit: int = 10, signups_per_hour: int = 5, proxy_hops: int = 0):
         self.app, self.store = app, store
+        self.proxy_hops = proxy_hops
         self.origins = {public_origin.rstrip("/")} | {o.rstrip("/") for o in extra_origins}
         self.secure_cookies = secure_cookies
         self.requests, self.auth = RateLimiter(request_limit), RateLimiter(auth_limit)
@@ -86,7 +117,7 @@ class SecurityMiddleware:
             await JSONResponse({"detail": detail}, status_code=status)(scope, receive, secured_send)
 
         headers = {k.lower(): v for k, v in scope.get("headers", [])}
-        peer = (scope.get("client") or ("unknown", 0))[0]
+        peer = client_key(scope, self.proxy_hops)
         path, method = scope.get("path", ""), scope.get("method", "GET")
         if not self.requests.allow(peer):
             await reject(429, "Too many requests. Wait a minute and try again.")

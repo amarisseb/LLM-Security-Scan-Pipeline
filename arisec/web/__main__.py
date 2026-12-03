@@ -5,7 +5,7 @@ Binds to 127.0.0.1 by default. Binding anywhere else requires an https
 TLS-terminating proxy before exposing it.
 
 Every option can also come from the environment (ARISEC_HOST, ARISEC_PORT or PORT,
-ARISEC_DATA, ARISEC_PUBLIC_ORIGIN, ARISEC_DEMO_ONLY=1, ARISEC_FORWARDED_ALLOW_IPS,
+ARISEC_DATA, ARISEC_PUBLIC_ORIGIN, ARISEC_DEMO_ONLY=1, ARISEC_PROXY_HOPS,
 ARISEC_OPERATOR, ARISEC_CONTACT_EMAIL, ARISEC_RETENTION_DAYS) so a container platform can configure it. A public
 origin also needs the operator's name and contact email for the privacy notice. The local lab is never available on a public origin.
 """
@@ -38,8 +38,8 @@ def main():
                         help="where people send privacy and deletion requests")
     parser.add_argument("--retention-days", type=int, default=int(env("ARISEC_RETENTION_DAYS") or 90),
                         help="delete finished scans this many days after they were created (default 90)")
-    parser.add_argument("--forwarded-allow-ips", default=env("ARISEC_FORWARDED_ALLOW_IPS"),
-                        help="addresses of your TLS proxy, so rate limits see each visitor's own address")
+    parser.add_argument("--proxy-hops", type=int, default=int(env("ARISEC_PROXY_HOPS") or 0),
+                        help="how many trusted proxies sit in front (1 on Fly.io), so rate limits see each visitor")
     parser.add_argument("--replay-lab", metavar="URL", help="a local lab model, e.g. http://127.0.0.1:8089/v1")
     parser.add_argument("--replay-lab-model", default="qwen3-4b-q4km")
     args = parser.parse_args()
@@ -54,6 +54,10 @@ def main():
         parser.error("--retention-days must be between 1 and 3650.")
     if args.public_origin and not (args.operator and args.contact_email and "@" in args.contact_email):
         parser.error("A public site needs --operator and --contact-email for its privacy notice.")
+    if env("ARISEC_FORWARDED_ALLOW_IPS"):
+        parser.error("ARISEC_FORWARDED_ALLOW_IPS is no longer used: set ARISEC_PROXY_HOPS to the number of proxies instead.")
+    if not 0 <= args.proxy_hops <= 3:
+        parser.error("--proxy-hops must be between 0 and 3.")
     if args.replay_lab and args.public_origin:
         parser.error("The local lab model is only for a server on this computer, never a public origin.")
     origin = (args.public_origin or f"http://127.0.0.1:{args.port}").rstrip("/")
@@ -66,11 +70,12 @@ def main():
     extra = (f"http://localhost:{args.port}",) if local and not args.public_origin else ()
     asgi, _ = create_app(data_dir=args.data, public_origin=origin, secure_cookies=origin.startswith("https://"),
                          local_lab=lab, extra_origins=extra, demo_only=args.demo_only,
-                         operator=args.operator, contact=args.contact_email, retention_days=args.retention_days)
+                         operator=args.operator, contact=args.contact_email, retention_days=args.retention_days,
+                         proxy_hops=args.proxy_hops)
     print(f"Arisec is running at {origin}{' (demo-only preview)' if args.demo_only else ''}  (Ctrl+C to stop)", flush=True)
-    proxied = bool(args.forwarded_allow_ips)
-    uvicorn.run(asgi, host=args.host, port=args.port, log_level="warning", proxy_headers=proxied,
-                forwarded_allow_ips=args.forwarded_allow_ips if proxied else None, server_header=False)
+    # Forwarded headers are read by SecurityMiddleware (counting proxy hops from the right), never by uvicorn,
+    # whose trust-all mode takes the leftmost address, which the visitor controls.
+    uvicorn.run(asgi, host=args.host, port=args.port, log_level="warning", proxy_headers=False, server_header=False)
 
 
 if __name__ == "__main__":

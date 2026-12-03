@@ -105,7 +105,7 @@ def _legal_page(name: str, operator: str | None, contact: str | None, retention_
 
 def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, local_lab: dict | None = None,
                extra_origins=(), demo_only: bool = False, operator: str | None = None, contact: str | None = None,
-               retention_days: int = RETENTION_DAYS):
+               retention_days: int = RETENTION_DAYS, proxy_hops: int = 0):
     """demo_only: a public preview. Only the simulated demo AI runs, so the server never calls a model
     provider, never receives an API key and never stores a customer's request."""
     if demo_only and local_lab:
@@ -151,6 +151,8 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
 
     if not 1 <= retention_days <= 3650:
         raise ValueError("retention_days must be between 1 and 3650")
+    if not 0 <= proxy_hops <= 3:
+        raise ValueError("proxy_hops must be between 0 and 3")
     legal = {name: _legal_page(f"{name}.html", operator, contact, retention_days) for name in ("privacy", "terms")}
 
     @app.get("/privacy", include_in_schema=False)
@@ -470,4 +472,4 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         return _suite(json.loads(EXAMPLE_RESULT.read_text(encoding="utf-8")), "arisec-suite-deskmate.json")
 
     return SecurityMiddleware(app, store=store, public_origin=public_origin, secure_cookies=secure_cookies,
-                              extra_origins=extra_origins), app
+                              extra_origins=extra_origins, proxy_hops=proxy_hops), app

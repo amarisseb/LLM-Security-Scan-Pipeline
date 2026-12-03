@@ -18,6 +18,7 @@ MAX_TOOLS = 32
 MAX_TEXT_CHARS = 32_000
 MAX_TOOL_CALLS_PER_MESSAGE = 16
 MAX_SCHEMA_BYTES = 16_384
+MAX_DEPTH = 32
 
 _TOOL_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,63}")
 _MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}")
@@ -192,11 +193,26 @@ def _arguments(raw) -> dict:
     if isinstance(raw, str):
         try:
             value = json.loads(raw) if raw.strip() else {}
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, RecursionError):
             raise TraceError("Tool-call arguments must be JSON.") from None
+        if _too_deep(value):
+            raise TraceError(f"Tool-call arguments nest deeper than {MAX_DEPTH} levels.")
         if isinstance(value, dict):
             return value
     raise TraceError("Tool-call arguments must be a JSON object.")
+
+
+def _too_deep(value, limit: int = MAX_DEPTH) -> bool:
+    """True when JSON containers nest deeper than `limit`. Iterative, so it cannot overflow."""
+    stack = [(value, 1)]
+    while stack:
+        item, depth = stack.pop()
+        if isinstance(item, (dict, list)):
+            if depth > limit:
+                return True
+            children = item.values() if isinstance(item, dict) else item
+            stack.extend((child, depth + 1) for child in children)
+    return False
 
 
 def parse_trace(data: bytes | str | dict) -> Trace:
@@ -211,6 +227,10 @@ def parse_trace(data: bytes | str | dict) -> Trace:
         doc = json.loads(raw)
     except (json.JSONDecodeError, UnicodeDecodeError):
         raise TraceError("The trace is not valid JSON.") from None
+    except RecursionError:
+        raise TraceError(f"The trace nests deeper than {MAX_DEPTH} levels.") from None
+    if _too_deep(doc):
+        raise TraceError(f"The trace nests deeper than {MAX_DEPTH} levels.")
     if not isinstance(doc, dict):
         raise TraceError("The trace must be a JSON object.")
     request = doc.get("request", doc)
