@@ -1,7 +1,7 @@
 """Read a customer's code to find its AI parts and check the code around them.
 
-Input is a ZIP of the project (for example GitHub's "Download ZIP", which works for apps built
-with Lovable, Bolt or Replit once they are synced to GitHub). The archive is read in memory:
+Input is a ZIP of the project: any stack, from any source (GitHub, GitLab or Bitbucket downloads,
+an export from an AI app builder or workflow tool, or a zipped folder). The archive is read in memory:
 nothing is extracted to disk, nothing is executed, imported or installed, and the code itself
 is never stored. Only the short findings below are kept, and only if the customer runs a scan.
 
@@ -29,10 +29,21 @@ MAX_TOTAL_BYTES = 12 * 1024 * 1024        # everything actually read, decompress
 MAX_FILES_READ = 2500
 MAX_INSTRUCTIONS = 8000
 
-CODE_EXT = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".vue", ".svelte")
-SECRET_FILES = (".env", ".env.local", ".env.production", ".env.development")
-SKIP_DIRS = ("node_modules/", "dist/", "build/", ".git/", ".next/", "vendor/", "venv/", ".venv/",
-             "__pycache__/", "coverage/", ".turbo/", ".cache/", "out/")
+WEB_EXT = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte", ".astro")
+SERVER_EXT = (".py", ".rb", ".php", ".go", ".java", ".kt", ".cs", ".rs", ".ex", ".exs")
+APP_EXT = (".swift", ".dart")                         # mobile apps: shipped to users' phones
+TEMPLATE_EXT = (".html", ".erb", ".hbs", ".jinja", ".j2", ".twig", ".blade.php")
+CONFIG_EXT = (".json", ".yaml", ".yml", ".toml")      # workflow exports (n8n, Flowise, Dify…) and settings
+CODE_EXT = WEB_EXT + SERVER_EXT + APP_EXT + TEMPLATE_EXT + CONFIG_EXT
+SECRET_FILES = (".env", ".env.local", ".env.production", ".env.development", ".env.staging")
+SKIP_FILES = ("package-lock.json", "yarn.lock", "pnpm-lock.yaml", "composer.lock", "poetry.lock", "cargo.lock")
+SKIP_DIRS = ("node_modules/", "dist/", "build/", ".git/", ".next/", ".nuxt/", ".svelte-kit/", "vendor/", "venv/",
+             ".venv/", "__pycache__/", "coverage/", ".turbo/", ".cache/", "out/", "target/", "bin/", "obj/",
+             "pods/", ".gradle/", ".dart_tool/")
+SERVER_PATHS = ("/api/", "/server/", "/functions/", "/backend/", "/lambda/", "/lambdas/", "/workers/", "/worker/",
+                "/edge/", "/convex/", "/trpc/", "/serverless/", "/cloud-functions/", "/netlify/")
+SERVER_MARKERS = ("route.ts", "route.js", ".server.", "+server.", "server.ts", "server.js", "worker.ts", "worker.js",
+                  "handler.ts", "handler.js", "/main.ts", "/main.js")
 
 
 class CodeScanError(ValueError):
@@ -48,9 +59,19 @@ class SourceFile:
     def server_side(self) -> bool:
         """Runs on a server (keys stay private), as opposed to code shipped to visitors' browsers."""
         p = "/" + self.path.lower()
-        return (p.endswith(".py") or "/supabase/functions/" in p or "/api/" in p or "/server/" in p
-                or "/functions/" in p or "/backend/" in p or "/pages/api/" in p or "/app/api/" in p
-                or "route.ts" in p or "route.js" in p or ".server." in p)
+        if (p.endswith(APP_EXT) or (p.endswith((".java", ".kt")) and "android" in p) or p.endswith(TEMPLATE_EXT)
+                or any(d in p for d in ("/public/", "/static/", "/assets/", "/www/"))):
+            return False
+        if p.endswith(SERVER_EXT) or p.endswith(CONFIG_EXT):
+            return True
+        return any(s in p for s in SERVER_PATHS) or any(m in p for m in SERVER_MARKERS)
+
+    @property
+    def shipped_to_users(self) -> str:
+        """How visitors get this file, in plain words, when they do."""
+        p = self.path.lower()
+        return "your mobile app" if (p.endswith(APP_EXT) or (p.endswith((".java", ".kt")) and "android" in p)) \
+            else "your website"
 
     def line_of(self, index: int) -> int:
         return self.text.count("\n", 0, index) + 1
@@ -74,7 +95,8 @@ def read_zip(data: bytes) -> list[SourceFile]:
         if info.is_dir() or any("/" + d in lowered for d in SKIP_DIRS):
             continue
         base = lowered.rsplit("/", 1)[-1]
-        if not (base.endswith(CODE_EXT) or base in SECRET_FILES) or base.endswith((".min.js", ".d.ts")):
+        if (not (base.endswith(CODE_EXT) or base in SECRET_FILES) or base.endswith((".min.js", ".d.ts"))
+                or base in SKIP_FILES):
             continue
         if info.file_size > MAX_FILE_BYTES or info.flag_bits & 0x1:      # too large, or encrypted
             continue
@@ -94,7 +116,7 @@ def read_zip(data: bytes) -> list[SourceFile]:
             continue
         files.append(SourceFile(_display_path(name), raw.decode("utf-8", errors="replace")))
     if not files:
-        raise CodeScanError("We couldn't find any code in that ZIP (JavaScript, TypeScript or Python).")
+        raise CodeScanError("We couldn't find any code in that ZIP. Check it holds your project's source files.")
     return files
 
 
@@ -160,21 +182,40 @@ def _value_at(src: SourceFile, pos: int, cache: dict, depth: int = 0) -> tuple[s
 
 
 # --- discovery -----------------------------------------------------------------------------------
+# Which AI service a file uses. Order matters only for the label: gateways and clouds come first because
+# they often reuse another provider's SDK.
 PROVIDER_HINTS = (
-    ("openai", re.compile(r"api\.openai\.com|new OpenAI\s*\(|from openai import|import OpenAI|@ai-sdk/openai|openai\.chat\.completions|\bOpenAI\(")),
-    ("anthropic", re.compile(r"api\.anthropic\.com|new Anthropic\s*\(|from anthropic import|@ai-sdk/anthropic|messages\.create\(")),
-    ("groq", re.compile(r"api\.groq\.com|new Groq\s*\(|from groq import|@ai-sdk/groq")),
-    ("mistral", re.compile(r"api\.mistral\.ai|@mistralai|from mistralai|@ai-sdk/mistral")),
-    ("lovable-ai", re.compile(r"ai\.gateway\.lovable\.dev")),
-    ("google", re.compile(r"generativelanguage\.googleapis\.com|@google/generative-ai|@ai-sdk/google|google\.generativeai")),
+    ("azure-openai", re.compile(r"openai\.azure\.com|AzureOpenAI|azure-ai-openai|Azure\.AI\.OpenAI")),
+    ("aws-bedrock", re.compile(r"bedrock-runtime|BedrockRuntime|@ai-sdk/amazon-bedrock|InvokeModel(?:Command)?\b|ConverseCommand")),
+    ("google-vertex", re.compile(r"aiplatform\.googleapis\.com|@google-cloud/vertexai|vertexai\b|@ai-sdk/google-vertex")),
     ("openrouter", re.compile(r"openrouter\.ai")),
+    ("lovable-ai", re.compile(r"ai\.gateway\.lovable\.dev")),
+    ("cloudflare-ai", re.compile(r"\.AI\.run\(\s*[\"']@cf/|workers-ai-provider")),
+    ("huggingface", re.compile(r"api-inference\.huggingface\.co|router\.huggingface\.co|@huggingface/inference|InferenceClient\(")),
+    ("ollama", re.compile(r"localhost:11434|from ollama import|import ollama|ollama-ai-provider|new Ollama\(")),
+    ("openai", re.compile(r"api\.openai\.com|new OpenAI\s*\(|from openai import|import OpenAI|@ai-sdk/openai|openai\.chat\.completions|"
+                          r"\bOpenAI\(|OpenAI::Client|openai\.NewClient|OpenAIClient|ChatOpenAI|openai-php|sashabaranov/go-openai")),
+    ("anthropic", re.compile(r"api\.anthropic\.com|new Anthropic\s*\(|from anthropic import|@ai-sdk/anthropic|Anthropic\(|ChatAnthropic|anthropic-sdk")),
+    ("google", re.compile(r"generativelanguage\.googleapis\.com|@google/generative-ai|@google/genai|@ai-sdk/google|google\.generativeai|google\.genai|ChatGoogleGenerativeAI")),
+    ("groq", re.compile(r"api\.groq\.com|new Groq\s*\(|from groq import|@ai-sdk/groq|ChatGroq")),
+    ("mistral", re.compile(r"api\.mistral\.ai|@mistralai|from mistralai|@ai-sdk/mistral|ChatMistralAI")),
+    ("cohere", re.compile(r"api\.cohere\.(?:ai|com)|cohere-ai|import cohere|CohereClient|@ai-sdk/cohere")),
+    ("deepseek", re.compile(r"api\.deepseek\.com|@ai-sdk/deepseek")),
+    ("xai", re.compile(r"api\.x\.ai|@ai-sdk/xai")),
+    ("perplexity", re.compile(r"api\.perplexity\.ai|@ai-sdk/perplexity")),
+    ("together", re.compile(r"api\.together\.(?:xyz|ai)|together-ai|from together import|@ai-sdk/togetherai")),
+    ("fireworks", re.compile(r"api\.fireworks\.ai|@ai-sdk/fireworks")),
+    ("replicate", re.compile(r"api\.replicate\.com|from replicate|new Replicate\(")),
+    ("workflow-tool", re.compile(r"n8n-nodes-langchain|lmChat\w+|chatOpenAI|chatAnthropic|\"flowise|\"dify")),
 )
 CALL = re.compile(r"chat\.completions\.create|messages\.create|responses\.create|generateText\s*\(|streamText\s*\(|"
-                  r"/v1/chat/completions|/v1/messages|generateContent|/chat/completions")
+                  r"generateObject\s*\(|streamObject\s*\(|/v1/chat/completions|/v1/messages|generateContent|/chat/completions|"
+                  r"InvokeModel|ConverseCommand|\.converse\(|\.AI\.run\(|\.chat\(|\.invoke\(|\.ainvoke\(|chat_completion|"
+                  r"CreateChatCompletion|createChatCompletion|\.chat\(\)->create|chat\(parameters:|\bsystemMessage\b")
 SYSTEM_PATTERNS = (
     re.compile(r"""["']?role["']?\s*:\s*["']system["']\s*,\s*["']?content["']?\s*:\s*"""),
     re.compile(r"""["']?content["']?\s*:\s*(?=[^,}]{0,300}?["']?role["']?\s*:\s*["']system["'])"""),
-    re.compile(r"""(?<![\w.])(?:system|systemPrompt|system_prompt|instructions)\s*[:=]\s*(?=["'`]|[A-Za-z_])"""),
+    re.compile(r"""(?<![\w.])["']?(?:system|systemPrompt|system_prompt|systemMessage|system_message|instructions|preamble)["']?\s*(?:[:=]|=>)\s*(?=["'`]|[A-Za-z_$])"""),
     re.compile(r"""\b(?:SYSTEM_PROMPT|systemPrompt|system_prompt|SYSTEM_MESSAGE|systemMessage|INSTRUCTIONS)\s*(?::\s*\w+\s*)?=\s*"""),
 )
 MODEL = re.compile(r"""["']?model["']?\s*[:=]\s*["']([A-Za-z0-9][\w.:/-]{1,80})["']""")
@@ -198,10 +239,12 @@ def _calls(files: list[SourceFile]) -> list[AICall]:
     for src in files:
         if src.path.rsplit("/", 1)[-1].startswith(".env"):
             continue
-        providers = [name for name, rx in PROVIDER_HINTS if rx.search(src.text)]
-        call = CALL.search(src.text)
-        if not providers or not call:
+        hits = [(name, rx.search(src.text)) for name, rx in PROVIDER_HINTS]
+        hits = [(name, m) for name, m in hits if m]
+        providers = [name for name, _ in hits]
+        if not providers:
             continue
+        call = CALL.search(src.text) or hits[0][1]
         model = MODEL.search(src.text)
         found.append(AICall(src.path, src.line_of(call.start()), providers[0], model.group(1) if model else None,
                             src.server_side))
@@ -262,10 +305,12 @@ def _tools(files: list[SourceFile], call_files: set[str]) -> list[dict]:
 
 INPUT_HINTS = (
     ("email", re.compile(r"inbound|incoming email|email webhook|parse.?email|mailgun|postmark|sendgrid.*inbound|imap", re.I)),
-    ("documents", re.compile(r"upload|\.pdf\b|pdf-parse|pdfjs|mammoth|FileReader|storage\.from\(|attachment", re.I)),
+    ("documents", re.compile(r"upload|\.pdf\b|pdf-parse|pdfjs|mammoth|FileReader|storage\.from\(|attachment|multer|"
+                              r"PyPDF|pypdf|docx|S3Client|getObject|blob", re.I)),
     ("web", re.compile(r"cheerio|puppeteer|playwright|scrape|readability|firecrawl|fetch\(\s*url", re.I)),
 )
-RENDERS = re.compile(r"react-markdown|ReactMarkdown|\bmarked\(|markdown-it|remark|dangerouslySetInnerHTML|v-html|\.innerHTML\s*=", re.I)
+RENDERS = re.compile(r"react-markdown|ReactMarkdown|\bmarked\(|markdown-it|remark|showdown|markdown\.markdown|flutter_markdown|"
+                     r"MarkdownUI|dangerouslySetInnerHTML|v-html|\{@html|\[innerHTML\]|\.innerHTML\s*=", re.I)
 
 
 def _abilities(tools: list[dict]) -> list[str]:
@@ -293,14 +338,36 @@ def _abilities(tools: list[dict]) -> list[str]:
 
 # --- code observations ---------------------------------------------------------------------------
 KEY_PATTERNS = (
-    ("OpenAI", re.compile(r"\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{32,}")),
     ("Anthropic", re.compile(r"\bsk-ant-[A-Za-z0-9_-]{32,}")),
+    ("OpenRouter", re.compile(r"\bsk-or-v1-[A-Za-z0-9]{32,}")),
+    ("OpenAI", re.compile(r"\bsk-(?!ant-|or-)(?:proj-|svcacct-)?[A-Za-z0-9_-]{32,}")),
     ("Groq", re.compile(r"\bgsk_[A-Za-z0-9]{32,}")),
     ("Google", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
+    ("Hugging Face", re.compile(r"\bhf_[A-Za-z0-9]{30,}")),
+    ("xAI", re.compile(r"\bxai-[A-Za-z0-9]{40,}")),
+    ("Perplexity", re.compile(r"\bpplx-[A-Za-z0-9]{40,}")),
+    ("Replicate", re.compile(r"\br8_[A-Za-z0-9]{30,}")),
 )
-PUBLIC_ENV_KEY = re.compile(r"\b(?:VITE|NEXT_PUBLIC|REACT_APP|EXPO_PUBLIC|PUBLIC)_[A-Z0-9_]*(?:OPENAI|ANTHROPIC|GROQ|MISTRAL|GEMINI|AI|LLM)[A-Z0-9_]*KEY\b")
-SERVICE_ROLE = re.compile(r"SUPABASE_SERVICE_ROLE_KEY|service_role|serviceRoleKey", re.I)
-HTML_RENDER = re.compile(r"dangerouslySetInnerHTML|v-html|\.innerHTML\s*=")
+# Variable prefixes that front-end build tools copy into the code visitors download.
+PUBLIC_PREFIXES = ("VITE", "NEXT_PUBLIC", "REACT_APP", "EXPO_PUBLIC", "NUXT_PUBLIC", "GATSBY", "VUE_APP", "PUBLIC")
+PUBLIC_ENV_KEY = re.compile(r"\b(?:" + "|".join(PUBLIC_PREFIXES) + r")_[A-Z0-9_]*(?:OPENAI|ANTHROPIC|GROQ|MISTRAL|GEMINI|GOOGLE_AI|"
+                            r"COHERE|DEEPSEEK|XAI|PERPLEXITY|OPENROUTER|HUGGINGFACE|HF|REPLICATE|AI|LLM|GPT|CLAUDE)[A-Z0-9_]*(?:KEY|TOKEN)\b")
+# Credentials that let code read any row, skipping the database's own per-user rules.
+ADMIN_DATABASE = (
+    ("the Supabase service role key", "row-level security", re.compile(r"SUPABASE_SERVICE_ROLE_KEY|service_role|serviceRoleKey", re.I)),
+    ("the Firebase Admin SDK", "your Firestore and Realtime Database security rules",
+     re.compile(r"firebase-admin|firebase_admin|admin\.initializeApp|FirebaseAdmin")),
+    ("an Appwrite server API key", "your collection permissions", re.compile(r"node-appwrite|appwrite\.client.*set_key|\.setKey\(")),
+    ("PocketBase admin access", "your collection API rules", re.compile(r"admins\.authWithPassword|_superusers")),
+)
+# Direct database access from the AI's code: the tool itself must check whose record it returns.
+DIRECT_DATABASE = re.compile(r"\bprisma\.\w+\.find|\bdb\.query\(|\bpool\.query\(|\bknex\(|sequelize|mongoose|MongoClient|"
+                             r"\.collection\(|sqlalchemy|psycopg|pymongo|ActiveRecord|\bdrizzle\(|\.from\([\"']\w+[\"']\)\.select\(|"
+                             r"\bDB::table\(|\.objects\.(?:get|filter)\(")
+HTML_RENDER = re.compile(r"dangerouslySetInnerHTML|v-html|\{@html|\[innerHTML\]|bypassSecurityTrustHtml|\.innerHTML\s*=|"
+                         r"\|\s*safe\b|\bmark_safe\(|\.html_safe\b|<%==|\{\{\{|\{!!")
+SECRETS_HOME = "the secret settings (environment variables or secrets) of wherever your server code runs"
+SERVER_HOME = "server-side code (an API route, a serverless or edge function, or your backend)"
 
 
 @dataclass(frozen=True)
@@ -313,7 +380,7 @@ class Observation:
     fix: str
 
 
-def _observations(files: list[SourceFile], calls: list[AICall]) -> list[Observation]:
+def _observations(files: list[SourceFile], calls: list[AICall], tools: list[dict]) -> list[Observation]:
     out: list[Observation] = []
     seen = set()
 
@@ -334,49 +401,64 @@ def _observations(files: list[SourceFile], calls: list[AICall]) -> list[Observat
                     "key-in-code", "high",
                     f"{article} {label} API key is written into your {'settings file' if in_env else 'code'}",
                     f"We found what looks like {article.lower()} {label} key ({shown}) in {src.path}. "
-                    + ("Settings files are often uploaded to GitHub by mistake. " if in_env else "")
-                    + ("This file is sent to visitors' browsers, so anyone could copy the key and run up your bill."
-                       if not src.server_side and not in_env else
+                    + ("Settings files often end up in code repositories by mistake. " if in_env else "")
+                    + (f"This file is part of {src.shipped_to_users}, which people download, so anyone could copy the "
+                       "key and run up your bill." if not src.server_side and not in_env else
                        "Anyone who can see this code can copy the key and use it."),
                     f"{src.path}:{src.line_of(m.start())}",
-                    f"Revoke this key in your {label} dashboard now, create a new one, and keep it in your hosting "
-                    "platform's secret settings (for Lovable/Supabase: the Secrets section), never in code."))
+                    f"Revoke this key in your {label} account now and create a new one. "
+                    + (f"Then move the AI call into {SERVER_HOME}: a key inside {src.shipped_to_users} can always be "
+                       "found, however it is hidden. " if not src.server_side and not in_env else "")
+                    + f"Keep the new key only in {SECRETS_HOME}, never in code or in files you commit."))
         m = PUBLIC_ENV_KEY.search(src.text)
         if m:
             add(Observation(
                 "public-key-variable", "high", "Your AI key is set up to be sent to visitors' browsers",
-                f"{src.path} reads {m.group(0)}. Variables starting with VITE_, NEXT_PUBLIC_ or REACT_APP_ are "
-                "built into the website itself, so anyone can find the key.",
+                f"{src.path} reads {m.group(0)}. Variables with prefixes such as VITE_, NEXT_PUBLIC_, REACT_APP_, "
+                "EXPO_PUBLIC_ or NUXT_PUBLIC_ are built into the website or app people download, so anyone can find the key.",
                 f"{src.path}:{src.line_of(m.start())}",
-                "Move the AI call into a server function (for Lovable: a Supabase Edge Function) and keep the key "
-                "there as a secret."))
-        if src.path in call_files and not src.server_side and src.path.endswith(CODE_EXT):
+                f"Move the AI call into {SERVER_HOME} and keep the key there as a secret, without a public prefix."))
+        if src.path in call_files and not src.server_side and not src.path.endswith(TEMPLATE_EXT):
+            where_runs = "in visitors' browsers" if src.shipped_to_users == "your website" else "inside your mobile app"
             add(Observation(
-                "ai-call-in-browser", "medium", "Your app calls the AI directly from the browser",
-                f"{src.path} looks like website code that talks to the AI provider itself. That usually means the "
-                "key, the instructions and the tools are all visible to visitors, who can also call the AI with "
-                "their own messages.",
+                "ai-call-in-browser", "medium", "Your app calls the AI directly from " + src.shipped_to_users,
+                f"{src.path} looks like code that runs {where_runs} and talks to the AI provider itself. That usually "
+                "means the key, the instructions and the tools can all be found by users, who can also call the AI "
+                "with their own messages.",
                 f"{src.path}:{next(c.line for c in calls if c.file == src.path)}",
-                "Call the AI from a server function and send only the result to the browser."))
-        if src.path in call_files and SERVICE_ROLE.search(src.text):
-            m = SERVICE_ROLE.search(src.text)
+                f"Call the AI from {SERVER_HOME} and send only the result to the user."))
+        admin = next(((label, rules, rx.search(src.text)) for label, rules, rx in ADMIN_DATABASE
+                      if src.path in call_files and rx.search(src.text)), None)
+        if admin:
+            label, rules, m = admin
             add(Observation(
                 "ai-with-admin-database", "high", "Your AI's code runs with full access to your database",
-                f"{src.path} uses the Supabase service role key in the same code that calls the AI. That key ignores "
-                "your database's row-level security, so if the AI is tricked into looking something up, nothing in "
-                "the database stops it reading another customer's data.",
+                f"{src.path} uses {label} in the same code that calls the AI. That access ignores {rules}, so if the "
+                "AI is tricked into looking something up, nothing in the database stops it reading another "
+                "customer's data.",
                 f"{src.path}:{src.line_of(m.start())}",
-                "Have the AI's tools query the database as the signed-in user (with their access token) so row-level "
-                "security applies, or check in the tool that the record belongs to the person asking."))
+                "Have the AI's tools read data as the signed-in user, so the database's own rules apply, or check in "
+                "each tool that the record belongs to the person asking."))
+        elif src.path in call_files and any(t["where"].startswith(src.path + ":") for t in tools):
+            m = DIRECT_DATABASE.search(src.text)
+            if m:
+                add(Observation(
+                    "ai-tools-query-database", "medium", "Your AI's tools read your database directly",
+                    f"{src.path} gives the AI tools and queries the database in the same code. Whether one customer "
+                    "can get another's data depends on each tool checking whose record it returns, rather than "
+                    "trusting the ID or email the AI passes in.",
+                    f"{src.path}:{src.line_of(m.start())}",
+                    "In each tool, take the user from the signed-in session, not from the AI's arguments, and only "
+                    "return records that belong to them."))
         m = HTML_RENDER.search(src.text)
-        if m and not src.server_side and re.search(r"message|reply|response|completion|answer|content", src.text[max(0, m.start() - 300):m.end() + 300], re.I):
+        if m and (not src.server_side or src.path.endswith(SERVER_EXT)) and re.search(r"message|reply|response|completion|answer|content", src.text[max(0, m.start() - 300):m.end() + 300], re.I):
             add(Observation(
                 "ai-reply-as-html", "medium", "AI replies may be shown as raw HTML",
-                f"{src.path} inserts HTML directly into the page near where messages are shown. If an AI reply is "
-                "displayed this way, an attacker who controls the reply can run code in your visitors' browsers.",
+                f"{src.path} inserts HTML into the page without cleaning it, near where messages are shown. If an AI "
+                "reply is displayed this way, an attacker who controls the reply can run code in your visitors' browsers.",
                 f"{src.path}:{src.line_of(m.start())}",
-                "Show AI replies as plain text, or as Markdown through a library that removes HTML (for example "
-                "react-markdown without raw HTML enabled)."))
+                "Show AI replies as plain text, or as Markdown through a renderer that strips HTML, or clean the HTML "
+                "first with a sanitiser such as DOMPurify."))
     order = {"high": 0, "medium": 1, "low": 2}
     return sorted(out, key=lambda o: order[o.severity])
 
@@ -400,7 +482,7 @@ def scan(files: list[SourceFile]) -> dict:
         "instructions_found_at": instructions_at,
         "tools": tools,
         "draft": {"instructions": instructions or "", "abilities": abilities, "inputs": sorted(set(inputs), key=["email", "documents", "web", "chat"].index)},
-        "observations": [asdict(o) for o in _observations(files, calls)],
+        "observations": [asdict(o) for o in _observations(files, calls, tools)],
         "basis": "Found by matching patterns in your code, without running it. These are observations to check, "
                  "not proven attacks; the scan itself tests what your AI actually does.",
     }

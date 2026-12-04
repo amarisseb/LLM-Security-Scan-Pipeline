@@ -282,9 +282,11 @@
       add(el("div", "row"), zipBtn, zip),
       add(el("details", "help"), el("summary", "", "How do I get a .zip of my code?"),
         add(el("div"), add(el("ul"),
-          el("li", "", "GitHub: open your repository, click Code, then Download ZIP."),
-          el("li", "", "Lovable, Bolt or Replit: connect your project to GitHub in its settings, then download the ZIP from GitHub."),
-          el("li", "", "On your computer: zip your project folder without node_modules (10 MB at most).")))),
+          el("li", "", "Code on GitHub, GitLab or Bitbucket: open the repository and choose Download ZIP (on GitLab and Bitbucket it's under the download or … menu)."),
+          el("li", "", "Built with an AI app builder or website tool: use its export, download or “sync to GitHub” option, then download the ZIP."),
+          el("li", "", "Workflow tools that export to a file (for example n8n or Flowise): zip the exported file."),
+          el("li", "", "Code on your computer: zip the project folder, leaving out dependency and build folders (10 MB at most).")),
+          el("p", "", "Any language works. No code to download, for example a chatbot set up entirely in a website builder? Answer the three questions below instead."))),
       errC, codeOut);
     function showCode(r) {
       codeOut.textContent = "";

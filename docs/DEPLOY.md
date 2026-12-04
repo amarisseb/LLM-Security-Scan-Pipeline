@@ -119,14 +119,18 @@ Built and tested (3 Dec 2026):
   do, where outside text reaches it) instead of uploading a captured request. Tools come from a
   fixed list, never from the customer's text. Refunds and record changes are noted but not yet
   tested, and the form says so. Developers can still upload a captured request;
-- **reading the customer's code**: a .zip of the project (GitHub's "Download ZIP", which also works
-  for Lovable, Bolt or Replit apps once synced to GitHub) is read in memory at `/api/code/scan`,
+- **reading the customer's code**: a .zip of the project, from any stack or source (a repository
+  download, an app builder's export, a workflow tool's export file) is read in memory at `/api/code/scan`,
   never extracted, run or stored. Limits: 10 MB upload (this path only; everything else keeps
   300 KB), 8,000 entries, 256 KB per file, 12 MB of code read in all, 200 pattern matches per file;
   a crafted worst case takes about 10 seconds. Two reads at once across the site, ten an hour per
-  account. It finds AI calls, the system prompt and declared tools, pre-fills the three questions,
-  and lists AI-related code observations (keys in code or in browser variables, AI called from the
-  browser, AI code using the Supabase service role key, replies inserted as raw HTML). These are
+  account. It recognises about twenty AI providers, gateways and clouds across JavaScript/TypeScript,
+  Python, Ruby, PHP, Go, Java/Kotlin, C#, Swift and Dart (discovery of instructions and tools is
+  strongest for JavaScript/TypeScript and Python). It finds AI calls, the system prompt and declared
+  tools, pre-fills the three questions, and lists AI-related code observations: keys in code or in
+  public build variables; AI called from a website or mobile app; AI code with admin database access
+  (Supabase service role, Firebase Admin, Appwrite server keys, PocketBase admin); AI tools querying
+  the database directly; replies inserted as unescaped HTML. These are
   labelled as observations, not verified findings. They reach a report only with a signature made
   by this server process for that account, so a restart means uploading again. A GitHub App
   connection and fix pull requests are not built yet;

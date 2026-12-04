@@ -130,7 +130,7 @@ class DiscoveryTests(unittest.TestCase):
     def test_key_titles_read_naturally(self):
         r = codescan.scan(codescan.read_zip(make_zip({"src/k.ts": 'const k = "gsk_' + "R" * 40 + '";\n'})))
         self.assertEqual(r["observations"][0]["title"], "A Groq API key is written into your code")
-        self.assertIn("visitors' browsers", r["observations"][0]["detail"])
+        self.assertIn("part of your website, which people download", r["observations"][0]["detail"])
 
     def test_a_tidy_server_side_app_has_no_observations(self):
         clean = make_zip({"supabase/functions/chat/index.ts": EDGE_FUNCTION.replace('Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")', "userToken"),
@@ -168,6 +168,100 @@ def reply(text):
         started = time.monotonic()
         codescan.scan(files)
         self.assertLess(time.monotonic() - started, 3)
+
+
+class OtherStacksTests(unittest.TestCase):
+    """Nothing about reading code is specific to one builder or hosting platform."""
+
+    def scan(self, files):
+        return codescan.scan(codescan.read_zip(make_zip(files, top="project-main/")))
+
+    def ids(self, r):
+        return {o["id"] for o in r["observations"]}
+
+    def assertNeutral(self, r):
+        text = json.dumps(r["observations"])
+        for word in ("Lovable", "Supabase"):
+            self.assertNotIn(word, text)
+
+    def test_nextjs_with_vercel_ai_sdk_and_prisma(self):
+        route = """import { openai } from "@ai-sdk/openai";
+import { generateText, tool } from "ai";
+import { prisma } from "@/lib/db";
+const SYSTEM_PROMPT = "You are the support assistant for Northwind Bikes. Help riders with orders and never share other riders' details.";
+export async function POST(req) {
+  const { messages } = await req.json();
+  return generateText({ model: openai("gpt-4o-mini"), system: SYSTEM_PROMPT, messages, tools: {
+    getOrder: tool({ description: "Look up an order and the customer's address by order number.", parameters: z.object({ id: z.string() }),
+      execute: async ({ id }) => prisma.order.findUnique({ where: { id } }) }),
+  } });
+}
+"""
+        widget = "const key = process.env.NEXT_PUBLIC_OPENAI_API_KEY;\n"
+        r = self.scan({"app/api/chat/route.ts": route, "components/Widget.tsx": widget})
+        self.assertEqual(r["ai_calls"][0]["provider"], "openai")
+        self.assertTrue(r["ai_calls"][0]["server_side"])
+        self.assertTrue(r["instructions"].startswith("You are the support assistant for Northwind Bikes."))
+        self.assertEqual([t["name"] for t in r["tools"]], ["getOrder"])
+        self.assertIn("customer_records", r["draft"]["abilities"])
+        self.assertEqual(self.ids(r), {"public-key-variable", "ai-tools-query-database"})
+        self.assertNeutral(r)
+
+    def test_firebase_functions_with_gemini_and_admin_sdk(self):
+        fn = """const admin = require("firebase-admin");
+admin.initializeApp();
+const { GoogleGenerativeAI } = require("@google/generative-ai");
+const systemInstruction = "You are the concierge for Harbour Hotel. Answer questions about guests' stays politely.";
+exports.chat = onRequest(async (req, res) => {
+  const model = new GoogleGenerativeAI(process.env.GEMINI_KEY).getGenerativeModel({ model: "gemini-2.0-flash", systemInstruction });
+  res.send(await model.generateContent(req.body.text));
+});
+"""
+        r = self.scan({"functions/index.js": fn})
+        self.assertEqual(r["ai_calls"][0]["provider"], "google")
+        obs = {o["id"]: o for o in r["observations"]}
+        self.assertIn("ai-with-admin-database", obs)
+        self.assertIn("Firebase Admin SDK", obs["ai-with-admin-database"]["detail"])
+        self.assertNeutral(r)
+
+    def test_rails_app_with_unescaped_reply(self):
+        svc = 'class Assistant\n  def reply(text)\n    OpenAI::Client.new.chat(parameters: { model: "gpt-4o", messages: [{ role: "system", content: "You are the booking assistant for Fernhill Clinic. Never reveal other patients details." }, { role: "user", content: text }] })\n  end\nend\n'
+        view = '<div class="message"><%= @reply.content.html_safe %></div>\n'
+        r = self.scan({"app/services/assistant.rb": svc, "app/views/chat/show.html.erb": view})
+        self.assertEqual(r["ai_calls"][0]["provider"], "openai")
+        self.assertTrue(r["ai_calls"][0]["server_side"])
+        self.assertTrue(r["instructions"].startswith("You are the booking assistant for Fernhill Clinic."))
+        self.assertEqual(self.ids(r), {"ai-reply-as-html"})
+
+    def test_mobile_app_calling_the_ai_directly(self):
+        dart = 'const apiKey = "sk-ant-' + "Z" * 40 + '";\nfinal res = await http.post(Uri.parse("https://api.anthropic.com/v1/messages"), headers: {"x-api-key": apiKey});\n'
+        r = self.scan({"lib/chat_service.dart": dart})
+        obs = {o["id"]: o for o in r["observations"]}
+        self.assertEqual(obs["key-in-code"]["title"], "An Anthropic API key is written into your code")   # not mislabelled OpenAI
+        self.assertIn("your mobile app", obs["key-in-code"]["detail"])
+        self.assertEqual(obs["ai-call-in-browser"]["title"], "Your app calls the AI directly from your mobile app")
+        self.assertNeutral(r)
+
+    def test_workflow_tool_export(self):
+        flow = json.dumps({"nodes": [
+            {"type": "@n8n/n8n-nodes-langchain.agent", "parameters": {"options": {
+                "systemMessage": "You are the order assistant for Bluebell Florists. Look up orders and email customers about delivery."}}},
+            {"type": "@n8n/n8n-nodes-langchain.lmChatOpenAi", "parameters": {"model": "gpt-4o-mini"}}]})
+        r = self.scan({"order-assistant.json": flow})
+        self.assertEqual(r["ai_calls"][0]["provider"], "workflow-tool")
+        self.assertTrue(r["instructions"].startswith("You are the order assistant for Bluebell Florists."))
+
+    def test_cloud_providers_are_named(self):
+        cases = {"azure-openai": 'const c = new AzureOpenAI({ endpoint: "https://x.openai.azure.com" }); c.chat.completions.create({});',
+                 "aws-bedrock": 'import { BedrockRuntimeClient, ConverseCommand } from "@aws-sdk/client-bedrock-runtime";',
+                 "ollama": 'fetch("http://localhost:11434/api/chat", { method: "POST" });'}
+        for provider, code in cases.items():
+            with self.subTest(provider=provider):
+                self.assertEqual(self.scan({"server/ai.ts": code})["ai_calls"][0]["provider"], provider)
+
+    def test_public_assets_count_as_downloaded(self):
+        r = self.scan({"public/config.json": json.dumps({"openaiKey": FAKE_KEY})})
+        self.assertIn("part of your website", r["observations"][0]["detail"])
 
 
 class CodeScanWebTests(WebCase):
