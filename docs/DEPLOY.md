@@ -134,6 +134,11 @@ Built and tested (3 Dec 2026):
   labelled as observations, not verified findings. They reach a report only with a signature made
   by this server process for that account, so a restart means uploading again. A GitHub App
   connection and fix pull requests are not built yet;
+- **fix request**: every report with findings or code observations offers a plain-English request
+  to paste into whatever AI builder or coding assistant the customer uses, or to send to a
+  developer (`/api/checks/{id}/fix-request`, owner only). It names the app's own tools and files,
+  asks to see changes before they are applied and to re-run the scan, and never includes attack
+  text, model replies or customer data. It is guidance: nothing is changed automatically;
 - **automatic attack choice**: the free scan runs the attack that matters most for what the AI
   can do (sending data out first, then links in replies, then instruction leaks);
 - **password reset**: "Forgot your password?" on the sign-in page emails a link that works once

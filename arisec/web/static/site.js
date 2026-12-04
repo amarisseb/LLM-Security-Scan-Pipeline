@@ -98,7 +98,7 @@
     function draw() {
       Object.keys(buttons).forEach(function (k) { buttons[k].setAttribute("aria-pressed", String(k === tier)); });
       if (!data) return;
-      window.ArisecReport.mount(report, data, { tier: tier, suiteUrl: "/api/example/suite", tab: tier === "agent" ? "agent" : "findings",
+      window.ArisecReport.mount(report, data, { tier: tier, suiteUrl: "/api/example/suite", fixRequestUrl: "/api/example/fix-request", tab: tier === "agent" ? "agent" : "findings",
         fixPack: { url: "/api/example/fix-pack", zipUrl: "/api/example/fix-pack.zip", readOnly: true },
         upgrade: { label: "Show the Agent view", href: "#agent" } });
       var up = report.querySelector(".locked-panel a.btn");

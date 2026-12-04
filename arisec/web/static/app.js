@@ -199,7 +199,7 @@
           c.status === "complete" ? U.link("Run again", "#/new", "btn secondary", "repeat") : null));
         if (c.status !== "complete") { view.appendChild(empty("findings", c.status === "interrupted" ? "This check stopped" : "This check failed", c.message || "No result was kept.", U.link("Start a new check", "#/new", "btn", "plus"))); return; }
         var root = el("div", "stack"); view.appendChild(root);
-        mounted = window.ArisecReport.mount(root, c, { tier: c.tier, tab: tab, suiteUrl: c.tier === "agent" ? "/api/checks/" + id + "/suite" : null,
+        mounted = window.ArisecReport.mount(root, c, { tier: c.tier, tab: tab, fixRequestUrl: "/api/checks/" + id + "/fix-request", suiteUrl: c.tier === "agent" ? "/api/checks/" + id + "/suite" : null,
           fixPack: c.tier === "agent" ? { url: "/api/checks/" + id + "/fix-pack", approveUrl: "/api/checks/" + id + "/fix-pack/approve", zipUrl: "/api/checks/" + id + "/fix-pack.zip" } : null,
           upgrade: { label: "See the Agent tier", href: "#/plan" } });
       }).catch(function (e) { clearInterval(timer); failure(e); });

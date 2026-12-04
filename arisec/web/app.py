@@ -30,7 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, Strict
 from ..engine.adaptive import MAX_ROUNDS
 from ..engine.attacks import CASES, FAMILIES
 from ..engine.demo_model import DemoModel
-from ..engine import codescan, describe
+from ..engine import codescan, describe, fixrequest
 from ..engine.inventory import inventory
 from ..engine.models import REPLAY_PROVIDERS, local_lab_client, provider_client
 from ..engine import fixpack
@@ -612,6 +612,30 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         if row["status"] != "complete":
             raise HTTPException(409, "This check has no completed result to export.")
         return _suite(json.loads(row["result_json"]), f"arisec-suite-{check_id[:8]}.json")
+
+    # --- fix request: plain-English changes to paste into a builder or send to a developer ---
+    def _fix_request(result: dict, title: str, created_at: float | None):
+        when = None
+        if created_at:
+            d = time.gmtime(created_at)
+            when = f"{d.tm_mday} {time.strftime('%B %Y', d)}"
+        out = fixrequest.build(result, report.vulnerabilities(result), title=title, scanned_at=when or "")
+        if out["text"] is None:
+            raise HTTPException(409, "This scan found nothing to fix.")
+        return out
+
+    @app.get("/api/checks/{check_id}/fix-request")
+    def check_fix_request(check_id: str, request: Request):
+        row = _owned(request, check_id)
+        if row["status"] != "complete":
+            raise HTTPException(409, "This scan has not finished yet.")
+        return _fix_request(json.loads(row["result_json"]), row["title"], row["created_at"])
+
+    @app.get("/api/example/fix-request")
+    def example_fix_request():
+        if not EXAMPLE_RESULT.is_file():
+            raise HTTPException(404, "The example is not available on this installation.")
+        return _fix_request(json.loads(EXAMPLE_RESULT.read_text(encoding="utf-8")), "the Deskmate example app", None)
 
     # --- fix pack: built by the agent, reviewed and approved by a person -----------
     class _Approval(BaseModel):

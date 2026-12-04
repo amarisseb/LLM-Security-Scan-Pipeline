@@ -141,6 +141,32 @@
   }
 
   /* ---------- tabs ---------- */
+  /* the changes as plain English, for whatever tool or person makes them */
+  function fixRequestPanel(url) {
+    var box = el("textarea", "input fix-request"); box.readOnly = true; box.rows = 14; box.id = "fix-request-text";
+    box.setAttribute("aria-label", "Fix request");
+    var copy = U.button("Copy request", "sm", "file"), save = U.button("Download as a file", "secondary sm", "download"), note = el("span", "muted small");
+    note.setAttribute("role", "status");
+    copy.disabled = save.disabled = true;
+    var panel = add(el("div", "panel"), add(el("div", "panel-head"), add(el("div", "stack"), el("h2", "", "Get these fixed"),
+      el("span", "muted small", "Paste this into the AI tool you build with (an app builder or coding assistant) or send it to your developer. It explains what to change in plain English, asks to see the changes before they're made, and contains no customer data."))),
+      add(el("div", "panel-body stack"), box, add(el("div", "row"), copy, save, note),
+        el("p", "faint small", "When the changes are made, run the scan again to confirm the problems are closed.")));
+    U.api(url).then(function (r) {
+      box.value = r.text; copy.disabled = save.disabled = false;
+    }).catch(function (e) { box.value = ""; note.textContent = e.message; });
+    copy.addEventListener("click", function () {
+      var done = function () { note.textContent = "Copied."; };
+      if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(box.value).then(done, function () { box.select(); note.textContent = "Press Ctrl+C (or ⌘C) to copy."; });
+      else { box.focus(); box.select(); try { document.execCommand("copy"); done(); } catch (e) { note.textContent = "Press Ctrl+C (or ⌘C) to copy."; } }
+    });
+    save.addEventListener("click", function () {
+      var a = el("a"); a.href = URL.createObjectURL(new Blob([box.value], { type: "text/markdown" })); a.download = "arisec-fix-request.md";
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+    });
+    return panel;
+  }
+
   /* what the code reader noticed: shown apart from verified findings, because nothing here was attacked */
   function codePanel(result) {
     var cr = result.code_review;
@@ -203,6 +229,7 @@
           (few ? "This scan tried some attacks fewer than three times, so treat these results as a first look. " : "") +
           "Real attackers keep trying with different wording. Each Arisec attack comes in three phrasings, and the Agent plan's adaptive attacker rewrites attacks that failed to try to get past your defences.")))));
     }
+    if (opts.fixRequestUrl && (total || (result.code_review && result.code_review.observations.length))) wrap.appendChild(fixRequestPanel(opts.fixRequestUrl));
     var code = codePanel(result); if (code) wrap.appendChild(code);
     return wrap;
   }
