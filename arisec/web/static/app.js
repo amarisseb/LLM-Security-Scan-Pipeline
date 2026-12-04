@@ -212,7 +212,7 @@
     nav("new"); setCrumbs([["Scans", "#/checks"], ["New scan"]]);
     view.textContent = "";
     view.appendChild(head("New scan", "Arisec rebuilds how your AI is set up, attacks that copy and records what the AI actually does. Nothing touches your live app."));
-    var steps = el("div", "steps"), traceDoc = null, inventory = null;
+    var steps = el("div", "steps"), traceDoc = null, inventory = null, codeReview = null;
     function step(n, title, sub) {
       var s = add(el("div", "step locked"), el("span", "marker", String(n)), add(el("div", "content"), add(el("div", "step-title"), el("h2", "", title), el("p", "muted small", sub))));
       steps.appendChild(s); return s;
@@ -272,8 +272,54 @@
         .catch(function (e) { errD.textContent = e.message; })
         .then(function () { describeBtn.disabled = false; });
     });
+    /* fastest route: read the AI parts from the customer's code, then pre-fill the three questions */
+    var zip = el("input"); zip.type = "file"; zip.accept = ".zip,application/zip"; zip.id = "code-zip"; zip.className = "sr-only";
+    var zipBtn = el("label", "btn sm"); zipBtn.htmlFor = "code-zip"; add(zipBtn, icon("upload"), "Upload your code (.zip)");
+    var codeOut = el("div", "stack"), errC = el("p", "error-text"); errC.setAttribute("role", "alert");
+    var codePanel = add(el("div", "dropzone code-intake"),
+      add(el("div", "stack"), el("strong", "", "Fastest: let us read your code"),
+        el("span", "muted small", "We find where your app uses AI and fill in the questions below for you to check. Your code is read once, never run and never kept.")),
+      add(el("div", "row"), zipBtn, zip),
+      add(el("details", "help"), el("summary", "", "How do I get a .zip of my code?"),
+        add(el("div"), add(el("ul"),
+          el("li", "", "GitHub: open your repository, click Code, then Download ZIP."),
+          el("li", "", "Lovable, Bolt or Replit: connect your project to GitHub in its settings, then download the ZIP from GitHub."),
+          el("li", "", "On your computer: zip your project folder without node_modules (10 MB at most).")))),
+      errC, codeOut);
+    function showCode(r) {
+      codeOut.textContent = "";
+      var found = r.ai_calls.length ? "Found " + U.plural(r.ai_calls.length, "place", "places") + " where your app calls an AI (" +
+        r.ai_calls.map(function (c) { return c.file + ":" + c.line; }).slice(0, 3).join(", ") + ")" : "We didn't find an AI call in this code";
+      codeOut.appendChild(add(el("div", "callout " + (r.ai_calls.length ? "pass" : "medium")), icon(r.ai_calls.length ? "check" : "info"),
+        add(el("div", "stack"), el("strong", "", found),
+          el("span", "muted small", U.plural(r.files_read, "file", "files") + " read · " + (r.instructions ? "instructions found in " + r.instructions_found_at : "no instructions found: paste them below") +
+            " · " + U.plural(r.tools.length, "tool", "tools") + " found. Check the answers below before you continue."))));
+      if (r.observations.length) {
+        var list = el("ul", "observations");
+        r.observations.forEach(function (o) {
+          list.appendChild(add(el("li", "stack"), add(el("div", "row"), U.sevBadge(o.severity === "high" ? "high" : o.severity === "medium" ? "medium" : "low", o.severity === "high" ? "High" : o.severity === "medium" ? "Medium" : "Low"), el("strong", "", o.title)),
+            el("span", "small", o.detail), el("span", "faint small mono", o.where), add(el("span", "small"), el("strong", "", "Fix: "), o.fix)));
+        });
+        codeOut.appendChild(add(el("div", "panel"), add(el("div", "panel-head"), add(el("div", "stack"), el("h3", "", "Noticed in your code"),
+          el("span", "muted small", "Patterns that suggest a risk, not proven attacks. They are added to your report."))), add(el("div", "panel-body"), list)));
+      }
+      if (r.draft.instructions) instr.value = r.draft.instructions;
+      view.querySelectorAll("input[name=ability], input[name=input]").forEach(function (c) {
+        c.checked = (c.name === "ability" ? r.draft.abilities : r.draft.inputs).indexOf(c.value) >= 0;
+      });
+      codeReview = { files_read: r.files_read, observations: r.observations, signature: r.signature };
+    }
+    zip.addEventListener("change", function () {
+      var f = zip.files[0]; errC.textContent = ""; if (!f) return;
+      if (f.size > 10 * 1024 * 1024) { errC.textContent = "That ZIP is larger than 10 MB. Remove node_modules and build folders, then zip it again."; zip.value = ""; return; }
+      zipBtn.classList.add("disabled"); codeOut.textContent = ""; codeOut.appendChild(el("p", "muted small", "Reading your code…"));
+      U.api("/api/code/scan", { method: "POST", file: f, contentType: "application/zip" })
+        .then(showCode)
+        .catch(function (e) { codeOut.textContent = ""; errC.textContent = e.message; })
+        .then(function () { zipBtn.classList.remove("disabled"); zip.value = ""; });
+    });
     var previewNote = session.demo_only ? add(el("div", "callout"), icon("info"), el("p", "", "This site is a preview. You can run a full scan of the example app against the Arisec demo AI, a simulated chatbot. Scanning your own AI is coming soon.")) : null;
-    add(s1.querySelector(".content"), previewNote, describeForm, devPanel, result1);
+    add(s1.querySelector(".content"), previewNote, session.demo_only ? null : codePanel, describeForm, devPanel, result1);
     var lines = [];
     file.addEventListener("change", function () {
       var f = file.files[0]; if (!f) return;
@@ -440,7 +486,7 @@
       var target = kind.value === "demo" ? { kind: "demo" } : kind.value === "local_lab" ? { kind: "local_lab" } : hp[0] === "house" ? { kind: "arisec", provider: hp[1], model: hp[2] } : { kind: "provider", provider: kind.value, model: model.value.trim() || model.placeholder, api_key: key.value };
       start.disabled = true;
       U.api("/api/checks", { method: "POST", body: { trace: traceDoc, tier: tier().id, technique: tier().single_technique ? technique() : null, target: target, trials: +trials.value, adaptive_rounds: +rounds.value,
-        attacker: attacker.value, title: title.value, authorised: true } })
+        attacker: attacker.value, title: title.value, authorised: true, code_review: target.kind === "demo" ? null : codeReview } })
         .then(function (res) { key.value = ""; location.hash = "#/check/" + res.id; })
         .catch(function (e) { err4.textContent = e.message; start.disabled = false; })
         .then(function () { target = null; });

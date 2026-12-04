@@ -6,10 +6,14 @@ keys only ever live inside the check's worker.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import html
 import ipaddress
 import json
 import re
+import secrets
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
@@ -26,7 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, Strict
 from ..engine.adaptive import MAX_ROUNDS
 from ..engine.attacks import CASES, FAMILIES
 from ..engine.demo_model import DemoModel
-from ..engine import describe
+from ..engine import codescan, describe
 from ..engine.inventory import inventory
 from ..engine.models import REPLAY_PROVIDERS, local_lab_client, provider_client
 from ..engine import fixpack
@@ -35,7 +39,7 @@ from ..engine.trace import TraceError, parse_trace
 from . import plans, report
 from .jobs import AdmissionError, Jobs
 from .mail import MailError, confirmation_email, reset_email
-from .security import SecurityMiddleware, session_cookie
+from .security import RateLimiter, SecurityMiddleware, session_cookie
 from .store import CredentialError, Store
 
 HERE = Path(__file__).resolve().parent
@@ -49,6 +53,9 @@ SITE_SCANS_PER_DAY = 200        # real-model scans across every account: a burst
 RETENTION_DAYS = 90             # finished scans are deleted this long after they were created
 TERMS_VERSION = "2026-12-03"    # bump when the terms change; each account records the version it accepted
 HOUSE_SCANS_PER_DAY = 50        # free scans run on Arisec's own provider keys, across every account
+CODE_SCANS_PER_HOUR = 10        # code uploads read per account per hour
+CODE_REVIEW_BASIS = ("Found by matching patterns in your code, without running it. These are observations to check, "
+                     "not proven attacks. Your code was read once and not kept.")
 # Free scans on Arisec's keys only use small, inexpensive models, so each one costs very little.
 HOUSE_MODELS = {"openai": ("gpt-4o-mini",), "anthropic": ("claude-haiku-5-5",),
                 "groq": ("llama-3.3-70b-versatile",), "mistral": ("mistral-small-latest",)}
@@ -79,6 +86,7 @@ class _Check(BaseModel):
     attacker: Literal["target", "local_lab"] = "target"
     title: str = Field("", max_length=120)
     authorised: StrictBool
+    code_review: dict | None = None
 
 
 def _loopback(request: Request) -> bool:
@@ -160,6 +168,17 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
     # Reset emails are sent off the request path, so the reply takes the same time whether or not the
     # address has an account. Two threads; each send has a 10-second timeout.
     mail_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="arisec-mail")
+    # Code reading: at most two at once across the site, and a few an hour per account. The code itself is
+    # never stored. Its observations are signed with a key that lives only in this process, so a scan can
+    # carry them into the report without the browser being able to add or change any.
+    code_slots = threading.BoundedSemaphore(2)
+    code_limiter = RateLimiter(CODE_SCANS_PER_HOUR, window=3600)
+    code_key = secrets.token_bytes(32)
+
+    def code_signature(owner_id: str, review: dict) -> str:
+        body = json.dumps({"owner": owner_id, "files_read": review["files_read"], "observations": review["observations"]},
+                          sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return hmac.new(code_key, body, hashlib.sha256).hexdigest()
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -393,10 +412,42 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         return {"trace": doc, "inventory": {**inventory(trace), "recommended": describe.recommend_technique(trace)},
                 "untested": describe.untested_abilities(body.abilities)}
 
+    @app.post("/api/code/scan")
+    async def scan_code(request: Request):
+        """Read an uploaded ZIP of the customer's code in memory: find the AI parts, check the code around them."""
+        u = user(request)
+        if request.headers.get("content-type", "").split(";")[0].strip() not in ("application/zip", "application/x-zip-compressed", "application/octet-stream"):
+            raise HTTPException(415, "Upload your code as a .zip file.")
+        if not code_limiter.allow(u["id"]):
+            raise HTTPException(429, f"You can read code {CODE_SCANS_PER_HOUR} times an hour. Try again later.")
+        if not code_slots.acquire(blocking=False):
+            raise HTTPException(429, "Arisec is reading other code right now. Try again in a minute.")
+        try:
+            data = await request.body()
+            result = await run_in_threadpool(lambda: codescan.scan(codescan.read_zip(data)))
+        except codescan.CodeScanError as exc:
+            raise HTTPException(400, str(exc)) from None
+        finally:
+            data = None
+            code_slots.release()
+        review = {"files_read": result["files_read"], "observations": result["observations"]}
+        result["signature"] = code_signature(u["id"], review)
+        return result
+
     @app.post("/api/checks")
     async def start_check(request: Request):
         u = user(request)
         body = await parse(request, _Check)
+        code_review = None
+        if body.code_review is not None:
+            r = body.code_review
+            review = {"files_read": r.get("files_read"), "observations": r.get("observations")}
+            sig = r.get("signature")
+            if (set(r) != {"files_read", "observations", "signature"} or not isinstance(sig, str)
+                    or not isinstance(review["files_read"], int) or not isinstance(review["observations"], list)
+                    or not hmac.compare_digest(sig, code_signature(u["id"], review))):
+                raise HTTPException(422, "Your code check has expired. Upload your code again, or remove it from this scan.")
+            code_review = {**review, "basis": CODE_REVIEW_BASIS}
         if body.authorised is not True:
             raise HTTPException(422, "Confirm you are authorised to test this application and model.")
         tier = plans.TIERS[body.tier]
@@ -470,7 +521,7 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
             run_id = jobs.start(u["id"], tier=body.tier, tier_arms=tier["arms"], trace=trace, client=clients[0],
                                 attacker=clients[1] if len(clients) > 1 else None, trials=body.trials,
                                 adaptive_rounds=body.adaptive_rounds, case_ids=case_ids,
-                                title=body.title.strip() or trace.model, house=house_scan)
+                                title=body.title.strip() or trace.model, house=house_scan, code_review=code_review)
         except AdmissionError as exc:
             for c in clients:
                 c.close()

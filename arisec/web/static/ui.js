@@ -81,6 +81,7 @@
     options = options || {};
     var init = { method: options.method || "GET", credentials: "same-origin", headers: { "X-Arisec": "1" } };
     if (options.body !== undefined) { init.headers["Content-Type"] = "application/json"; init.body = typeof options.body === "string" ? options.body : JSON.stringify(options.body); }
+    if (options.file !== undefined) { init.headers["Content-Type"] = options.contentType || "application/octet-stream"; init.body = options.file; }
     return fetch(path, init).then(function (res) {
       return res.json().catch(function () { return {}; }).then(function (data) {
         if (!res.ok) { var err = new Error(data.detail || "Something went wrong. Try again."); err.status = res.status; throw err; }

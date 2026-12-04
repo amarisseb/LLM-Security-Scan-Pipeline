@@ -23,6 +23,8 @@ from starlette.responses import JSONResponse
 
 COOKIE = "arisec_session"
 MAX_BODY_BYTES = 300 * 1024
+# Paths that take a file upload, and their own (larger) limit. Everything else keeps MAX_BODY_BYTES.
+UPLOAD_LIMITS = {"/api/code/scan": 10 * 1024 * 1024}
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; "
        "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 
@@ -127,8 +129,9 @@ class SecurityMiddleware:
                     "/api/account/delete") and not self.auth.allow(peer):
             await reject(429, "Too many sign-in attempts. Wait a minute and try again.")
             return
+        limit = UPLOAD_LIMITS.get(path, MAX_BODY_BYTES) if method == "POST" else MAX_BODY_BYTES
         length = headers.get(b"content-length")
-        if length is not None and (not length.isdigit() or int(length) > MAX_BODY_BYTES):
+        if length is not None and (not length.isdigit() or int(length) > limit):
             await reject(413, "That request is too large.")
             return
         if method not in ("GET", "HEAD", "OPTIONS"):
@@ -147,7 +150,7 @@ class SecurityMiddleware:
             message = await receive()
             if message["type"] == "http.request":
                 received["bytes"] += len(message.get("body", b""))
-                if received["bytes"] > MAX_BODY_BYTES:
+                if received["bytes"] > limit:
                     raise _TooLarge()
             return message
 

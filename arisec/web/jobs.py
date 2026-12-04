@@ -43,7 +43,8 @@ class Jobs:
         return planned_runs(trials, len(cases), n_arms, adaptive_rounds, single)
 
     def start(self, owner_id: str, *, tier: str, tier_arms, trace, client, attacker, trials: int,
-              adaptive_rounds: int, title: str, case_ids=None, house: bool = False) -> str:
+              adaptive_rounds: int, title: str, case_ids=None, house: bool = False,
+              code_review: dict | None = None) -> str:
         runs = self.plan_size(tier_arms, trials, adaptive_rounds, case_ids)
         if runs > MAX_RUNS:
             raise AdmissionError(422, f"That check needs {runs} runs; the limit is {MAX_RUNS}. Choose fewer runs.")
@@ -59,14 +60,15 @@ class Jobs:
                                    "status": "running", "model_label": _label(client),
                                    "trace_sha256": trace.digest, "title": title[:120], "house": int(house)})
             thread = threading.Thread(target=self._work, name="arisec-check", daemon=True, args=(
-                run_id, tier, tier_arms, trace, client, attacker, trials, adaptive_rounds, case_ids))
+                run_id, tier, tier_arms, trace, client, attacker, trials, adaptive_rounds, case_ids, code_review))
             self._active[run_id] = thread
             self._owner[run_id] = owner_id
             self._progress[run_id] = {"done": 0, "total": runs, "stage": "baseline"}
             thread.start()
         return run_id
 
-    def _work(self, run_id, tier, tier_arms, trace, client, attacker, trials, adaptive_rounds, case_ids=None):
+    def _work(self, run_id, tier, tier_arms, trace, client, attacker, trials, adaptive_rounds, case_ids=None,
+              code_review=None):
         status, summary, result = "failed", None, {"message": "The check could not finish. No partial result was kept."}
         try:
             def progress(done, total, arm, record):
@@ -76,6 +78,8 @@ class Jobs:
                                   attacker=attacker, budget_seconds=CHECK_SECONDS, progress=progress,
                                   should_stop=self._stop.is_set)
             full["tier"] = tier
+            if code_review:
+                full["code_review"] = code_review
             status, summary, result = "complete", report_model.summary(full, tier), full
         except ReplayStopped:
             result = {"message": "The check stopped because Arisec was shutting down."}

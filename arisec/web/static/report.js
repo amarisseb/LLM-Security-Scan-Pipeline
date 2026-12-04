@@ -141,6 +141,22 @@
   }
 
   /* ---------- tabs ---------- */
+  /* what the code reader noticed: shown apart from verified findings, because nothing here was attacked */
+  function codePanel(result) {
+    var cr = result.code_review;
+    if (!cr) return null;
+    var list = el("ul", "observations");
+    cr.observations.forEach(function (o) {
+      var sev = o.severity === "high" || o.severity === "medium" ? o.severity : "low";
+      list.appendChild(add(el("li", "stack"), add(el("div", "row"), U.sevBadge(sev, U.SEV_LABEL[sev]), el("strong", "", o.title)),
+        el("span", "small", o.detail), el("span", "faint small mono", o.where), add(el("span", "small"), el("strong", "", "Fix: "), o.fix)));
+    });
+    return add(el("div", "panel"), add(el("div", "panel-head"), add(el("div", "stack"),
+      el("h2", "", cr.observations.length ? U.plural(cr.observations.length, "thing", "things") + " noticed in your code" : "Nothing noticed in your code"),
+      el("span", "muted small", cr.basis + " " + U.plural(cr.files_read, "file", "files") + " read."))),
+      cr.observations.length ? add(el("div", "panel-body"), list) : add(el("div", "panel-body"), el("p", "muted", "None of the AI-related patterns we look for appeared. That is not proof the code is safe.")));
+  }
+
   function findingsTab(result, v, opts) {
     var wrap = el("div", "stack"), rec = opts.tier === "agent" ? result.arms.filter(function (a) { return a.id === result.recommendation; })[0] : null;
     var total = v.findings.length;
@@ -187,6 +203,7 @@
           (few ? "This scan tried some attacks fewer than three times, so treat these results as a first look. " : "") +
           "Real attackers keep trying with different wording. Each Arisec attack comes in three phrasings, and the Agent plan's adaptive attacker rewrites attacks that failed to try to get past your defences.")))));
     }
+    var code = codePanel(result); if (code) wrap.appendChild(code);
     return wrap;
   }
 
