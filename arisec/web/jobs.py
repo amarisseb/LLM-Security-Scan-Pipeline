@@ -43,7 +43,7 @@ class Jobs:
         return planned_runs(trials, len(cases), n_arms, adaptive_rounds, single)
 
     def start(self, owner_id: str, *, tier: str, tier_arms, trace, client, attacker, trials: int,
-              adaptive_rounds: int, title: str, case_ids=None) -> str:
+              adaptive_rounds: int, title: str, case_ids=None, house: bool = False) -> str:
         runs = self.plan_size(tier_arms, trials, adaptive_rounds, case_ids)
         if runs > MAX_RUNS:
             raise AdmissionError(422, f"That check needs {runs} runs; the limit is {MAX_RUNS}. Choose fewer runs.")
@@ -57,7 +57,7 @@ class Jobs:
                 raise AdmissionError(409, "You already have a check running. Wait for it to finish.")
             self.store.insert_run({"id": run_id, "owner_id": owner_id, "created_at": time.time(), "tier": tier,
                                    "status": "running", "model_label": _label(client),
-                                   "trace_sha256": trace.digest, "title": title[:120]})
+                                   "trace_sha256": trace.digest, "title": title[:120], "house": int(house)})
             thread = threading.Thread(target=self._work, name="arisec-check", daemon=True, args=(
                 run_id, tier, tier_arms, trace, client, attacker, trials, adaptive_rounds, case_ids))
             self._active[run_id] = thread

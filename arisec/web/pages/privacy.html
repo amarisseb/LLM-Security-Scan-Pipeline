@@ -21,7 +21,7 @@
     <ul>
       <li><strong>Your account:</strong> your email address and your password. We never store the password itself, only a one-way scrypt hash of it.</li>
       <li><strong>Your sign-in session:</strong> a random session code, stored only as a hash, which expires after 7 days or when you sign out.</li>
-      <li><strong>Your scans:</strong> the name you give each scan, the request you upload (the instructions, messages and list of actions your app sends its AI), the results and report, and, on the Agent plan, a record of who approved which fix and when. Before anything is stored, Arisec removes API keys and hides email addresses and card numbers in the request, and replaces customer records with a fake one.</li>
+      <li><strong>Your scans:</strong> the name you give each scan, the request you upload or the answers you give about your AI (its instructions, what it can do and where outside text reaches it), the results and report, and, on the Agent plan, a record of who approved which fix and when. Before anything is stored, Arisec removes API keys and hides email addresses and card numbers in the request, and replaces customer records with a fake one.</li>
       <li><strong>Your AI provider key:</strong> used only while your scan runs, held in memory, and never stored, logged or shown again.</li>
       <li><strong>When you accepted our terms:</strong> the version of the terms of use you agreed to and the date.</li>
       <li><strong>Confirming your email:</strong> when you sign up we email you a link. We keep a hash of its one-time code, which expires after 24 hours, and the date you confirmed your address.</li>
@@ -41,7 +41,7 @@
 
     <h2>Who else handles it</h2>
     <p>The site is hosted by Fly.io, which stores and processes the data on our behalf in its London region. Fly.io is a US company, so some processing may involve transfers to the US under its data processing terms.</p>
-    <p>When you scan your own AI, Arisec sends your request, with attacks added, to the AI provider you choose (OpenAI, Anthropic, Groq or Mistral) using your own key. That provider handles it under your own agreement with them.</p>
+    <p>When you scan your own AI, Arisec sends your request, with attacks added, to the AI provider you choose (OpenAI, Anthropic, Groq or Mistral). If you use your own key, that provider handles it under your own agreement with them. If you run a free scan on Arisec's account, the provider handles it on our behalf, under our agreement with them.</p>
     <p>Confirmation and password reset emails are sent through an email-sending service, which receives your email address and the message so it can deliver it. We don't share your data with anyone else unless the law requires it.</p>
 
     <h2>How long we keep it</h2>

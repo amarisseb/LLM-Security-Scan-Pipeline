@@ -85,6 +85,8 @@ class Store:
             if "terms_version" not in columns:       # added after the first release: which terms were accepted, when
                 db.execute("ALTER TABLE users ADD COLUMN terms_version TEXT")
                 db.execute("ALTER TABLE users ADD COLUMN terms_accepted_at REAL")
+            if "house" not in {r["name"] for r in db.execute("PRAGMA table_info(runs)")}:   # scans paid for by Arisec
+                db.execute("ALTER TABLE runs ADD COLUMN house INTEGER NOT NULL DEFAULT 0")
             if "email_verified_at" not in columns:   # added with sign-up confirmation emails
                 db.execute("ALTER TABLE users ADD COLUMN email_verified_at REAL")
 
@@ -143,6 +145,11 @@ class Store:
         with closing(self.connect()) as db:
             return db.execute("SELECT COUNT(*) FROM runs WHERE created_at >= ? AND model_label NOT LIKE 'Arisec demo AI%' "
                               "AND status IN ('queued','running','complete')", (since,)).fetchone()[0]
+
+    def house_scans_since(self, since: float) -> int:
+        """Scans run on Arisec's own provider keys, across every account (failed ones included: they still cost)."""
+        with closing(self.connect()) as db:
+            return db.execute("SELECT COUNT(*) FROM runs WHERE house=1 AND created_at >= ?", (since,)).fetchone()[0]
 
     def delete_user(self, user_id: str) -> None:
         """Erase an account and everything it owns: scans, results, fix approvals and sessions.
@@ -277,8 +284,9 @@ class Store:
     # --- runs -------------------------------------------------------------------
     def insert_run(self, run: dict) -> None:
         with closing(self.connect()) as db, db:
-            db.execute("INSERT INTO runs (id, owner_id, created_at, tier, status, model_label, trace_sha256, title) "
-                       "VALUES (:id,:owner_id,:created_at,:tier,:status,:model_label,:trace_sha256,:title)", run)
+            db.execute("INSERT INTO runs (id, owner_id, created_at, tier, status, model_label, trace_sha256, title, house) "
+                       "VALUES (:id,:owner_id,:created_at,:tier,:status,:model_label,:trace_sha256,:title,:house)",
+                       {"house": 0, **run})
 
     def finish_run(self, run_id: str, status: str, summary: dict | None, result: dict | None) -> None:
         with closing(self.connect()) as db, db:

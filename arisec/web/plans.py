@@ -23,7 +23,8 @@ TIERS = {
         "regression_suite": False,
         "includes": [
             "One free scan of your own AI feature",
-            "Pick one of fourteen attack techniques, tried three different ways",
+            "Answer three questions about your AI: no code or API key needed when Arisec covers the cost",
+            "The attack that matters most for your AI, tried three different ways",
             "A report showing what happened, the evidence and a suggested fix",
             "No card needed",
         ],

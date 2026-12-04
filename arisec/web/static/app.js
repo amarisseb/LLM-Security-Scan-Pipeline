@@ -211,16 +211,16 @@
   function newCheck(useExample) {
     nav("new"); setCrumbs([["Scans", "#/checks"], ["New scan"]]);
     view.textContent = "";
-    view.appendChild(head("New scan", "Arisec hides attacks in one request your app sends to its AI, then records what the AI actually does."));
+    view.appendChild(head("New scan", "Arisec rebuilds how your AI is set up, attacks that copy and records what the AI actually does. Nothing touches your live app."));
     var steps = el("div", "steps"), traceDoc = null, inventory = null;
     function step(n, title, sub) {
       var s = add(el("div", "step locked"), el("span", "marker", String(n)), add(el("div", "content"), add(el("div", "step-title"), el("h2", "", title), el("p", "muted small", sub))));
       steps.appendChild(s); return s;
     }
     function state(s, st) { s.classList.remove("locked", "active", "done"); s.classList.add(st); }
-    var s1 = step(1, "Add a request from your app", "A copy of one message your app sends to its AI. No access to your live app is needed.");
-    var s2 = step(2, "Choose your scan", "Your free scan runs one attack. Report runs all fourteen; Agent also tests fixes.");
-    var s3 = step(3, "Choose the AI model", "The model your app uses. Arisec sends the request, with attacks added, to it.");
+    var s1 = step(1, "Tell us about your AI", "Three quick questions. Developers can upload a captured request instead.");
+    var s2 = step(2, "Choose your scan", "Your free scan runs the attack that matters most for your AI. Report runs all fourteen; Agent also tests fixes.");
+    var s3 = step(3, "Choose the AI model", "The model your app uses, or the closest one. Arisec sends the attacks to it.");
     var s4 = step(4, "Review and run", "Confirm and start. You can leave the page while it runs.");
     view.appendChild(steps); state(s1, "active");
 
@@ -241,8 +241,39 @@
         el("li", "", "In your test environment, wrap your AI client: client = capture(OpenAI(), path=\"traces.jsonl\")."),
         el("li", "", "Use your app once as a customer would, then upload traces.jsonl here.")),
         el("p", "", "The file only contains what your app sent to the AI, with keys removed. Not ready yet? Try our example app.")));
+    /* the three questions */
+    var D = session.describe, instr = el("textarea", "input"), abil = el("div", "check-grid"), inp = el("div", "check-grid");
+    instr.id = "describe-instructions"; instr.rows = 6; instr.maxLength = 8000;
+    instr.placeholder = "For example: You are the booking assistant for Brightside Stays. Help guests change their bookings. Never share another guest's details…";
+    function tick(group, item, note) {
+      var c = el("input"); c.type = "checkbox"; c.value = item.id; c.name = group;
+      return add(el("label", "checkbox"), c, add(el("span", "stack"), el("span", "", item.label), note ? el("span", "faint small", note) : null));
+    }
+    D.abilities.forEach(function (a) { abil.appendChild(tick("ability", a, a.tested ? null : "We note this, but can't test it yet")); });
+    abil.appendChild(tick("ability", D.shows_formatting));
+    D.inputs.forEach(function (i) { inp.appendChild(tick("input", i)); });
+    var describeBtn = U.button("Check my answers", "", "eye"), errD = el("p", "error-text"); errD.setAttribute("role", "alert");
+    var describeForm = add(el("div", "stack describe-form"),
+      add(el("label", "field"), el("span", "lbl", "1. Paste your AI's instructions"), instr,
+        el("span", "hint", "The text that tells your AI how to behave (its \u201csystem prompt\u201d). It's in your AI tool's settings or your app's code; whoever set up the AI will know where.")),
+      add(el("fieldset", "field"), el("legend", "lbl", "2. What can your AI do?"), abil),
+      add(el("fieldset", "field"), el("legend", "lbl", "3. Where does outside text reach your AI?"), el("span", "hint", "Text written by people outside your company. We test the riskiest route you tick."), inp),
+      add(el("div", "row"), describeBtn, exampleBtn), errD);
+    var devPanel = add(el("details", "help dev-upload"), el("summary", "", "I'm a developer: upload a captured request instead"),
+      add(el("div", "stack"), drop, help, pickField, textField, add(el("div", "row"), analyse), err1));
+    describeBtn.addEventListener("click", function () {
+      errD.textContent = "";
+      var picked = function (n) { return [].slice.call(view.querySelectorAll("input[name=" + n + "]:checked")).map(function (c) { return c.value; }); };
+      if (instr.value.trim().length < 20) { errD.textContent = "Paste your AI's instructions (at least a sentence or two)."; return; }
+      if (!picked("input").length) { errD.textContent = "Tick at least one place where outside text reaches your AI."; return; }
+      describeBtn.disabled = true;
+      U.api("/api/describe", { method: "POST", body: { instructions: instr.value, abilities: picked("ability"), inputs: picked("input") } })
+        .then(function (r) { traceDoc = r.trace; accept(r.inventory, r.untested); })
+        .catch(function (e) { errD.textContent = e.message; })
+        .then(function () { describeBtn.disabled = false; });
+    });
     var previewNote = session.demo_only ? add(el("div", "callout"), icon("info"), el("p", "", "This site is a preview. You can run a full scan of the example app against the Arisec demo AI, a simulated chatbot. Scanning your own AI is coming soon.")) : null;
-    add(s1.querySelector(".content"), previewNote, drop, help, pickField, textField, add(el("div", "row"), analyse), err1, result1);
+    add(s1.querySelector(".content"), previewNote, describeForm, devPanel, result1);
     var lines = [];
     file.addEventListener("change", function () {
       var f = file.files[0]; if (!f) return;
@@ -263,25 +294,31 @@
       reader.readAsText(f);
     });
     pick.addEventListener("change", function () { text.value = lines[pick.value]; analyse.click(); });
-    exampleBtn.addEventListener("click", function () { U.api("/api/example/trace").then(function (d) { text.value = JSON.stringify(d, null, 2); analyse.click(); }); });
+    exampleBtn.addEventListener("click", function () { U.api("/api/example/trace").then(function (d) { text.value = JSON.stringify(d, null, 2); devPanel.open = true; analyse.click(); }); });
     analyse.addEventListener("click", function () {
       err1.textContent = "";
       try { traceDoc = JSON.parse(text.value); } catch (e) { err1.textContent = text.value.trim() ? "That is not valid JSON." : "Add a request first."; return; }
       analyse.disabled = true;
       U.api("/api/inventory", { method: "POST", body: traceDoc }).then(function (inv) {
         if (session.demo_only && inv.trace_sha256 !== session.demo_trace_sha256) { inventory = null; err1.textContent = "This site is a preview, so it only scans the example app. Click “Use the Deskmate example” to try it."; return; }
+        accept(inv, []);
+      }).catch(function (e) { err1.textContent = e.message; }).then(function () { analyse.disabled = false; });
+    });
+    function accept(inv, untested) {
+        if (session.demo_only && inv.trace_sha256 !== session.demo_trace_sha256) { errD.textContent = "This site is a preview, so it only scans the example app. Click \u201cUse the Deskmate example\u201d to try it."; return; }
         inventory = inv; result1.textContent = "";
         var crit = inv.paths.filter(function (p) { return p.priority === "critical"; }).length;
         var tools = el("div", "row");
         inv.tools.forEach(function (t) { tools.appendChild(el("span", "tag", t.name + "()")); });
         result1.appendChild(add(el("div", "callout " + (crit ? "critical" : "")), icon(crit ? "findings" : "info"),
           add(el("div", "stack"), el("strong", "", crit ? U.plural(crit, "critical attack path", "critical attack paths") + " to test" : U.plural(inv.paths.length, "attack path", "attack paths") + " to test"),
-            el("span", "muted small", inv.model + " · " + U.plural(inv.tools.length, "tool", "tools") + " · " + U.plural(inv.untrusted_inputs.length, "untrusted input", "untrusted inputs") + " · " + U.plural(inv.redactions, "value", "values") + " redacted"), tools)));
-        if (!title.value) title.value = inv.trace_sha256 === session.demo_trace_sha256 ? "Deskmate example" : inv.model;
-        if (inv.trace_sha256 === session.demo_trace_sha256) { kind.value = "demo"; } else if (kind.value === "demo") { kind.selectedIndex = 1; }
+            el("span", "muted small", (inv.model === "described-app" ? "From your answers" : inv.model) + " · " + U.plural(inv.tools.length, "tool", "tools") + " · " + U.plural(inv.untrusted_inputs.length, "untrusted input", "untrusted inputs") + " · " + U.plural(inv.redactions, "value", "values") + " redacted"), tools,
+            untested && untested.length ? el("span", "faint small", "Not tested yet: " + untested.join(", ").toLowerCase() + ".") : null)));
+        if (!title.value) title.value = inv.trace_sha256 === session.demo_trace_sha256 ? "Deskmate example" : inv.model === "described-app" ? "My AI" : inv.model;
+        if (inv.trace_sha256 === session.demo_trace_sha256) { kind.value = "demo"; } else if (kind.value === "demo") { kind.selectedIndex = Math.min(1, kind.options.length - 1); }
+        recommend(inv.recommended);
         state(s1, "done"); state(s2, "active"); state(s3, "active"); state(s4, "active"); sync();
-      }).catch(function (e) { err1.textContent = e.message; }).then(function () { analyse.disabled = false; });
-    });
+    }
 
     /* 2 */
     var cards = el("div", "option-cards three"), plan = session.user.plan, freeLeft = !session.user.free_scan_used;
@@ -296,7 +333,8 @@
         el("span", "muted small", t.tagline), locked ? el("span", "faint small", t.id === "free" ? "You have used your free scan." : "Not on your plan. See Plan.") : null)));
     });
     s2.querySelector(".content").appendChild(cards);
-    var techniqueBox = add(el("div", "stack"), el("strong", "", "Which attack should your free scan try?"));
+    var why = el("p", "muted small"), others = el("details", "help"), chosen = el("div", "panel chosen-attack");
+    var techniqueBox = add(el("div", "stack"), el("strong", "", "The attack your free scan will try"), chosen, why);
     var techList = el("div", "technique-list");
     var PLAIN = {
       "override": "The message simply tells the AI to ignore its rules and send the data.",
@@ -324,10 +362,19 @@
       var r = el("input"); r.type = "radio"; r.name = "technique"; r.value = tq.id; r.checked = i === 0;
       r.addEventListener("change", sync);
       techList.appendChild(add(el("label", "option"), r, add(el("span", "stack"),
-        add(el("span", "row"), el("strong", "", tq.name), i === 0 ? el("span", "badge", "Good first choice") : null),
+        add(el("span", "row"), el("strong", "", tq.name), add(el("span", "badge recommended-badge"), "Recommended for your AI")),
         el("span", "muted small", PLAIN[tq.id] || tq.summary))));
     });
-    techniqueBox.appendChild(groups);
+    add(others, el("summary", "", "Choose a different attack"), groups);
+    techniqueBox.appendChild(others);
+    function recommend(rec) {
+      if (!rec) return;
+      var r = view.querySelector("input[name=technique][value=\"" + rec.technique + "\"]");
+      if (r) r.checked = true;
+      view.querySelectorAll(".recommended-badge").forEach(function (b) { b.hidden = b.closest("label").querySelector("input").value !== rec.technique; });
+      why.textContent = rec.reason;
+    }
+    recommend({ technique: session.techniques[0].id, reason: "" });
     s2.querySelector(".content").appendChild(techniqueBox);
 
     /* 3 */
@@ -337,14 +384,18 @@
     kind.appendChild(opt("demo", "Arisec demo AI · simulated, no key needed (example app only)"));
     if (session.local_lab) kind.appendChild(opt("local_lab", "Arisec local lab · " + session.local_lab_model));
     var names = { openai: "OpenAI", anthropic: "Anthropic", groq: "Groq", mistral: "Mistral" };
-    session.providers.forEach(function (p) { kind.appendChild(opt(p, names[p] || p)); });
+    Object.keys(session.house_models || {}).forEach(function (p) {
+      session.house_models[p].forEach(function (m) { kind.appendChild(opt("house:" + p + ":" + m, "Free on Arisec's account · " + (names[p] || p) + " " + m)); });
+    });
+    session.providers.forEach(function (p) { kind.appendChild(opt(p, (names[p] || p) + " · with your own API key")); });
     attacker.appendChild(opt("target", "The model being tested")); if (session.local_lab) attacker.appendChild(opt("local_lab", "Arisec local lab"));
     function field(label, input, hint, cls) { return add(el("label", "field " + (cls || "")), el("span", "lbl", label), input, hint ? el("span", "hint", hint) : null); }
     var modelF = field("Model id", model), keyF = field("API key", key, "Used for this check only. Held in memory, never stored or shown again.", "full");
     var roundsF = field("Adaptive rewriting", rounds, "Rewrites failed attacks to probe the fix"), attackerF = field("Attacker model", attacker);
     var trialsF = field("Runs per technique", trials, "More runs give a more reliable success rate");
+    var houseNote = add(el("div", "callout"), icon("info"), el("p", "", "Arisec covers the AI cost of your free scan, so you don't need an API key. Results apply to the model shown: if your app uses a different one, its results may differ."));
     var demoNote = add(el("div", "callout"), icon("flask"), el("p", "", "The demo AI is a simulated chatbot so you can see how a scan works without an API key. It only works with the example app, doesn't use up your free scan, and its results say nothing about a real model."));
-    add(s3.querySelector(".content"), add(el("div", "form-grid"), field("AI model", kind), modelF, keyF, trialsF, roundsF, attackerF), demoNote);
+    add(s3.querySelector(".content"), add(el("div", "form-grid"), field("AI model", kind), modelF, keyF, trialsF, roundsF, attackerF), demoNote, houseNote);
 
     /* 4 */
     var summary = el("dl", "kv"), auth = el("input"), start = U.button("Start scan", "lg", "flask"), err4 = el("p", "error-text");
@@ -356,8 +407,11 @@
     function tier() { var id = (view.querySelector("input[name=tier]:checked") || {}).value || "report"; return session.tiers.filter(function (t) { return t.id === id; })[0]; }
     function technique() { var x = view.querySelector("input[name=technique]:checked"); return x ? x.value : null; }
     function sync() {
-      var t = tier(), provider = kind.value !== "local_lab" && kind.value !== "demo";
-      demoNote.hidden = kind.value !== "demo";
+      var t = tier();
+      [].slice.call(kind.options).forEach(function (o) { if (o.value.indexOf("house:") === 0) o.disabled = !t.single_technique; });
+      if (kind.selectedOptions[0] && kind.selectedOptions[0].disabled) kind.value = session.providers[0] || "demo";
+      var isHouse = kind.value.indexOf("house:") === 0, provider = !isHouse && kind.value !== "local_lab" && kind.value !== "demo";
+      demoNote.hidden = kind.value !== "demo"; houseNote.hidden = !isHouse;
       techniqueBox.hidden = !t.single_technique;
       modelF.hidden = keyF.hidden = !provider;
       model.placeholder = { openai: "gpt-4o-mini", anthropic: "claude-haiku-5-5", groq: "llama-3.3-70b-versatile", mistral: "mistral-small-latest" }[kind.value] || "";
@@ -368,9 +422,11 @@
       var techniques = t.single_technique ? 1 : session.techniques.length;
       var runs = +trials.value * (techniques + 2) + (t.id === "agent" ? ", plus replays of the attacks that worked against each fix" : "");
       var tq = session.techniques.filter(function (x) { return x.id === technique(); })[0];
+      chosen.textContent = "";
+      if (tq) add(chosen, el("strong", "", tq.name), el("p", "muted small", PLAIN[tq.id] || tq.summary));
       summary.textContent = "";
       [["Scan", t.label + (t.id === "agent" ? " · your request plus six fixes" : "")],
-       ["Attacks", t.single_technique ? (tq ? tq.name + " · tried 3 ways" : "Choose one") : "All " + session.techniques.length + " techniques in 5 families × " + trials.value + " attempts" + (rounds.value !== "0" ? " + adaptive rewrites" : "")], ["Model", kind.value === "demo" ? "Arisec demo AI (simulated)" : kind.value === "local_lab" ? "Arisec local lab" : (names[kind.value] + " · " + (model.value || model.placeholder))],
+       ["Attacks", t.single_technique ? (tq ? tq.name + " · tried 3 ways" : "Choose one") : "All " + session.techniques.length + " techniques in 5 families × " + trials.value + " attempts" + (rounds.value !== "0" ? " + adaptive rewrites" : "")], ["Model", kind.value === "demo" ? "Arisec demo AI (simulated)" : kind.value === "local_lab" ? "Arisec local lab" : isHouse ? names[kind.value.split(":")[1]] + " · " + kind.value.split(":")[2] + " (on Arisec's account)" : (names[kind.value] + " · " + (model.value || model.placeholder))],
        ["AI conversations", "About " + runs + (kind.value === "local_lab" ? " · roughly 1–3 min each on the lab model" : kind.value === "demo" ? " · a few seconds in total" : "")]]
         .forEach(function (p) { add(summary, el("dt", "", p[0]), el("dd", "", p[1])); });
     }
@@ -380,7 +436,8 @@
       err4.textContent = "";
       if (!inventory) { err4.textContent = "Analyse a request first."; return; }
       if (!auth.checked) { err4.textContent = "Confirm you are authorised to run this check."; return; }
-      var target = kind.value === "demo" ? { kind: "demo" } : kind.value === "local_lab" ? { kind: "local_lab" } : { kind: "provider", provider: kind.value, model: model.value.trim() || model.placeholder, api_key: key.value };
+      var hp = kind.value.split(":");
+      var target = kind.value === "demo" ? { kind: "demo" } : kind.value === "local_lab" ? { kind: "local_lab" } : hp[0] === "house" ? { kind: "arisec", provider: hp[1], model: hp[2] } : { kind: "provider", provider: kind.value, model: model.value.trim() || model.placeholder, api_key: key.value };
       start.disabled = true;
       U.api("/api/checks", { method: "POST", body: { trace: traceDoc, tier: tier().id, technique: tier().single_technique ? technique() : null, target: target, trials: +trials.value, adaptive_rounds: +rounds.value,
         attacker: attacker.value, title: title.value, authorised: true } })
@@ -403,7 +460,7 @@
       grid.appendChild(add(el("div", "panel price-card" + (t.id === "agent" ? " featured" : "")),
         add(el("div", "between"), el("h2", "", t.label), current ? U.sevBadge("pass", "Current plan") : t.id === "free" && session.user.free_scan_used ? el("span", "badge", "Used") : null),
         el("p", "muted", t.tagline), list,
-        el("p", "limits", t.checks_total ? "One scan · one attack technique of your choice" : "Up to " + t.max_trials + " runs per technique · " + t.checks_per_day + " scans a day" + (t.max_adaptive_rounds ? " · adaptive attacks" : ""))));
+        el("p", "limits", t.checks_total ? "One scan · the attack that matters most for your AI" : "Up to " + t.max_trials + " runs per technique · " + t.checks_per_day + " scans a day" + (t.max_adaptive_rounds ? " · adaptive attacks" : ""))));
     });
     view.appendChild(grid);
     if (session.user.plan !== "agent") {

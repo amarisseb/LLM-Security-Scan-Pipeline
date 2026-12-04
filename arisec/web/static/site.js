@@ -21,7 +21,7 @@
                                        : U.link("Get your free scan", "/signin#create", "btn lg");
       else cta = upgradeLink(t, contact);
       var price = add(el("div", "price"), PRICE[t.id][0], el("small", "", " · " + PRICE[t.id][1]));
-      var limits = t.checks_total ? "One scan · one attack technique of your choice" :
+      var limits = t.checks_total ? "One scan · the attack that matters most for your AI" :
         "Up to " + t.max_trials + " runs per technique · " + t.checks_per_day + " scans a day" + (t.max_adaptive_rounds ? " · adaptive attacks" : "");
       container.appendChild(add(el("div", "panel price-card" + (t.id === "free" ? " featured" : "")),
         add(el("div", "between"), el("h2", "", t.label), t.id === "free" ? el("span", "badge pass", "Start here") : t.id === "agent" ? el("span", "badge tier agent", "Fix agent") : null,

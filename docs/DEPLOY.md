@@ -23,6 +23,7 @@ own AI is stage 2 and needs the work listed at the end first.
 | `ARISEC_PROXY_HOPS` | `0` | the number of proxies in front of the app (`1` on Fly.io), so rate limits see each visitor, not the proxy. Arisec takes the address the outermost proxy appended to `X-Forwarded-For` and ignores anything the visitor wrote further left |
 | `ARISEC_OPERATOR` | **you must set it** | your name, shown in the privacy notice; required on a public origin |
 | `ARISEC_CONTACT_EMAIL` | **you must set it** | where people send privacy and deletion requests; required on a public origin |
+| `ARISEC_HOUSE_OPENAI_KEY`, `ARISEC_HOUSE_ANTHROPIC_KEY`, `ARISEC_HOUSE_GROQ_KEY`, `ARISEC_HOUSE_MISTRAL_KEY` | unset | optional: **your own** provider keys, so free scans need no customer key. Only free scans use them, only on one small model per provider (`gpt-4o-mini`, `claude-haiku-5-5`, `llama-3.3-70b-versatile`, `mistral-small-latest`), and `ARISEC_HOUSE_SCANS_PER_DAY` (default 50) caps them across all accounts. You pay for this usage: set a monthly spending limit in each provider's dashboard too. Set with `fly secrets set`; never in `fly.toml` |
 | `ARISEC_SMTP_HOST`, `ARISEC_SMTP_PORT` (587), `ARISEC_SMTP_USERNAME`, `ARISEC_SMTP_PASSWORD`, `ARISEC_MAIL_FROM` | unset | the email service that sends sign-up confirmation links. **Required for stage 2** (real scans): a public site that scans real models refuses to start without it. Set the password with `fly secrets set`, never in `fly.toml`. The connection is always encrypted (TLS on 465, STARTTLS otherwise; a server without STARTTLS is refused) |
 
 The container runs as an unprivileged user, has a health check on `/`, and contains only the
@@ -114,6 +115,12 @@ Built and tested (3 Dec 2026):
   sent in the URL fragment so it never reaches server logs). Until it is used, an account can
   run the demo AI but not scan a real model. Resending is limited to once a minute and five a
   day per account. Operators can confirm by hand with `arisec_admin.py verify EMAIL`.
+- **plain-English setup**: customers answer three questions (their AI's instructions, what it can
+  do, where outside text reaches it) instead of uploading a captured request. Tools come from a
+  fixed list, never from the customer's text. Refunds and record changes are noted but not yet
+  tested, and the form says so. Developers can still upload a captured request;
+- **automatic attack choice**: the free scan runs the attack that matters most for what the AI
+  can do (sending data out first, then links in replies, then instruction leaks);
 - **password reset**: "Forgot your password?" on the sign-in page emails a link that works once
   for 1 hour. The reply is the same whether or not the address has an account, and the email is
   sent in the background so timing does not reveal it either. Setting a new password ends every

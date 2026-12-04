@@ -26,6 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, Strict
 from ..engine.adaptive import MAX_ROUNDS
 from ..engine.attacks import CASES, FAMILIES
 from ..engine.demo_model import DemoModel
+from ..engine import describe
 from ..engine.inventory import inventory
 from ..engine.models import REPLAY_PROVIDERS, local_lab_client, provider_client
 from ..engine import fixpack
@@ -47,6 +48,10 @@ DEMO_RUNS_PER_DAY = 20
 SITE_SCANS_PER_DAY = 200        # real-model scans across every account: a burst of sign-ups cannot overload the site
 RETENTION_DAYS = 90             # finished scans are deleted this long after they were created
 TERMS_VERSION = "2026-12-03"    # bump when the terms change; each account records the version it accepted
+HOUSE_SCANS_PER_DAY = 50        # free scans run on Arisec's own provider keys, across every account
+# Free scans on Arisec's keys only use small, inexpensive models, so each one costs very little.
+HOUSE_MODELS = {"openai": ("gpt-4o-mini",), "anthropic": ("claude-haiku-5-5",),
+                "groq": ("llama-3.3-70b-versatile",), "mistral": ("mistral-small-latest",)}
 
 
 class _Credentials(BaseModel):
@@ -57,7 +62,7 @@ class _Credentials(BaseModel):
 
 class _Target(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    kind: Literal["provider", "local_lab", "demo"]
+    kind: Literal["provider", "local_lab", "demo", "arisec"]     # arisec: a free scan on Arisec's own key
     provider: str | None = None
     model: str | None = Field(None, max_length=128)
     api_key: SecretStr | None = None
@@ -96,6 +101,13 @@ class _Verify(BaseModel):
     token: str = Field(max_length=100)
 
 
+class _Describe(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    instructions: str = Field(max_length=describe.MAX_INSTRUCTIONS + 2000)
+    abilities: list[str] = Field(default_factory=list, max_length=20)
+    inputs: list[str] = Field(default_factory=list, max_length=10)
+
+
 class _ResetRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     email: str = Field(max_length=254)
@@ -124,7 +136,8 @@ def _legal_page(name: str, operator: str | None, contact: str | None, retention_
 
 def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, local_lab: dict | None = None,
                extra_origins=(), demo_only: bool = False, operator: str | None = None, contact: str | None = None,
-               retention_days: int = RETENTION_DAYS, proxy_hops: int = 0, mailer=None):
+               retention_days: int = RETENTION_DAYS, proxy_hops: int = 0, mailer=None,
+               house_keys: dict[str, str] | None = None, house_scans_per_day: int = HOUSE_SCANS_PER_DAY):
     """demo_only: a public preview. Only the simulated demo AI runs, so the server never calls a model
     provider, never receives an API key and never stores a customer's request.
 
@@ -138,6 +151,9 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
     if public_origin.startswith("https://") and getattr(mailer, "kind", None) == "outbox":
         raise ValueError("The local outbox is only for a server on this computer.")
     verification = mailer is not None
+    # Arisec's own provider keys, for free scans only. Held here and never sent to a browser or logged.
+    house = {p: k for p, k in (house_keys or {}).items() if p in HOUSE_MODELS and k} if not demo_only else {}
+    house_keys = None
     store = Store(Path(data_dir) / "arisec.sqlite3")
     example_digest = parse_trace(EXAMPLE_TRACE.read_bytes()).digest
     jobs = Jobs(store)
@@ -218,7 +234,11 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
                 "demo_trace_sha256": example_digest,
                 "local_lab": lab_ok(request), "local_lab_model": local_lab["model"] if lab_ok(request) else None,
                 "providers": [] if demo_only else list(REPLAY_PROVIDERS), "demo_only": demo_only,
-                "contact_email": contact, "retention_days": retention_days, "tiers": plans.public()}
+                "contact_email": contact, "retention_days": retention_days, "tiers": plans.public(),
+                "house_models": {p: list(HOUSE_MODELS[p]) for p in house},
+                "describe": {"abilities": [{"id": a, "label": v[0], "tested": v[2]} for a, v in describe.ABILITIES.items()],
+                             "shows_formatting": {"id": describe.SHOWS_FORMATTING, "label": "Its replies can show links or images"},
+                             "inputs": [{"id": i, "label": v[0]} for i, v in describe.INPUTS.items()]}}
 
     def _signed_in(u: dict, extra: dict | None = None) -> JSONResponse:
         response = JSONResponse({"user": {"email": u["email"], "plan": u["plan"]}, **(extra or {})})
@@ -355,9 +375,23 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
     async def check_inventory(request: Request):
         user(request)
         try:
-            return inventory(parse_trace(await request.body()))
+            trace = parse_trace(await request.body())
         except TraceError as exc:
             raise HTTPException(400, str(exc)) from None
+        return {**inventory(trace), "recommended": describe.recommend_technique(trace)}
+
+    @app.post("/api/describe")
+    async def describe_ai(request: Request):
+        """Turn the three plain-English answers into a request Arisec can scan."""
+        user(request)
+        body = await parse(request, _Describe)
+        try:
+            doc = describe.build_trace(body.instructions, body.abilities, body.inputs)
+            trace = parse_trace(doc)
+        except (describe.DescribeError, TraceError) as exc:
+            raise HTTPException(400, str(exc)) from None
+        return {"trace": doc, "inventory": {**inventory(trace), "recommended": describe.recommend_technique(trace)},
+                "untested": describe.untested_abilities(body.abilities)}
 
     @app.post("/api/checks")
     async def start_check(request: Request):
@@ -375,7 +409,21 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         if not plans.allows(u["plan"], body.tier):
             raise HTTPException(402, "The " + tier["label"] + " plan is not active on your account. See Plans.")
         case_ids = None
+        house_scan = body.target.kind == "arisec"
+        if house_scan:
+            if body.tier != "free":
+                raise HTTPException(402, "Arisec covers the AI costs of free scans only. Use your own API key for Report and Agent scans.")
+            if (body.target.api_key is not None or body.target.provider not in house
+                    or body.target.model not in HOUSE_MODELS.get(body.target.provider, ())):
+                raise HTTPException(422, "Choose one of the models Arisec offers for free scans.")
+            if store.house_scans_since(time.time() - DAY) >= house_scans_per_day:
+                raise HTTPException(429, "Today's free scans on Arisec's account are used up. Try again tomorrow, or use your own API key.")
         if tier["single_technique"]:
+            if body.technique is None:
+                try:
+                    body.technique = describe.recommend_technique(parse_trace(body.trace))["technique"]
+                except TraceError as exc:
+                    raise HTTPException(400, str(exc)) from None
             if body.technique not in {c.id for c in CASES}:
                 raise HTTPException(422, "Choose the attack technique for your free scan.")
             if not demo and store.free_scans_used(u["id"]):
@@ -405,6 +453,8 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
                 if not lab_ok(request):
                     raise HTTPException(403, "The local lab model is only available on this computer's own Arisec.")
                 clients.append(local_lab_client(local_lab["base_url"], local_lab["model"], local_lab.get("provenance")))
+            elif house_scan:
+                clients.append(provider_client(body.target.provider, body.target.model, house[body.target.provider]))
             else:
                 key = body.target.api_key.get_secret_value() if body.target.api_key else ""
                 try:
@@ -420,7 +470,7 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
             run_id = jobs.start(u["id"], tier=body.tier, tier_arms=tier["arms"], trace=trace, client=clients[0],
                                 attacker=clients[1] if len(clients) > 1 else None, trials=body.trials,
                                 adaptive_rounds=body.adaptive_rounds, case_ids=case_ids,
-                                title=body.title.strip() or trace.model)
+                                title=body.title.strip() or trace.model, house=house_scan)
         except AdmissionError as exc:
             for c in clients:
                 c.close()

@@ -13,6 +13,11 @@ Sign-up confirmation emails go through SMTP when ARISEC_SMTP_HOST is set (with A
 ARISEC_SMTP_USERNAME, ARISEC_SMTP_PASSWORD and ARISEC_MAIL_FROM). These come from the environment only, never
 the command line, and the password is removed from the environment once read. Without SMTP, a server on this
 computer saves the emails in <data>/outbox; a public site that scans real models refuses to start.
+
+Free scans can run on Arisec's own provider accounts (so customers need no API key) when any of
+ARISEC_HOUSE_OPENAI_KEY, ARISEC_HOUSE_ANTHROPIC_KEY, ARISEC_HOUSE_GROQ_KEY or ARISEC_HOUSE_MISTRAL_KEY
+is set; ARISEC_HOUSE_SCANS_PER_DAY caps them across all accounts (default 50). Like the SMTP password,
+these keys are read from the environment only and removed from it once read.
 """
 import argparse
 import ipaddress
@@ -66,6 +71,14 @@ def main():
         parser.error("--proxy-hops must be between 0 and 3.")
     if args.replay_lab and args.public_origin:
         parser.error("The local lab model is only for a server on this computer, never a public origin.")
+    house_keys = {p: os.environ.pop(f"ARISEC_HOUSE_{p.upper()}_KEY", None) for p in ("openai", "anthropic", "groq", "mistral")}
+    house_keys = {p: k for p, k in house_keys.items() if k}
+    try:
+        house_per_day = int(env("ARISEC_HOUSE_SCANS_PER_DAY") or 50)
+    except ValueError:
+        parser.error("ARISEC_HOUSE_SCANS_PER_DAY must be a whole number.")
+    if not 0 <= house_per_day <= 10000:
+        parser.error("ARISEC_HOUSE_SCANS_PER_DAY must be between 0 and 10000.")
     smtp_host = env("ARISEC_SMTP_HOST")
     smtp_password = os.environ.pop("ARISEC_SMTP_PASSWORD", None)
     if smtp_host:
@@ -93,7 +106,9 @@ def main():
     asgi, _ = create_app(data_dir=args.data, public_origin=origin, secure_cookies=origin.startswith("https://"),
                          local_lab=lab, extra_origins=extra, demo_only=args.demo_only,
                          operator=args.operator, contact=args.contact_email, retention_days=args.retention_days,
-                         proxy_hops=args.proxy_hops, mailer=mailer)
+                         proxy_hops=args.proxy_hops, mailer=mailer, house_keys=house_keys,
+                         house_scans_per_day=house_per_day)
+    house_keys = None
     print(f"Arisec is running at {origin}{' (demo-only preview)' if args.demo_only else ''}  (Ctrl+C to stop)", flush=True)
     if isinstance(mailer, OutboxMailer):
         print(f"Confirmation emails are saved in {mailer.folder} instead of being sent.", flush=True)
