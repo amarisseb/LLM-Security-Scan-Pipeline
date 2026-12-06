@@ -1,5 +1,27 @@
 # Putting Arisec on a domain
 
+## Launch checklist (the short version)
+
+**You** (accounts, payment and DNS; none of this can be done for you):
+
+1. Buy a domain at any registrar.
+2. Create a Fly.io account, add a card, install `flyctl`.
+3. Choose an email service that offers SMTP and verify your domain with it (it gives you DNS
+   records to add). Confirmation emails cannot come from a `fly.dev` address.
+4. Create one AI provider key for free scans and **set a monthly spending limit** on it in the
+   provider's dashboard. Enter it only with `fly secrets set` on your own computer.
+
+**Then, in order:**
+
+1. Deploy the preview (below, "Fly.io"), add your domain with `fly certs add`, set
+   `ARISEC_PUBLIC_ORIGIN` to it and deploy again. Run the smoke test in step 4.
+2. Set the SMTP secrets and the house key (stage 2 below), set `ARISEC_HOUSE_SCANS_PER_DAY` low
+   (for example `20`) and `ARISEC_DEMO_ONLY = "0"` in `fly.toml`, and deploy.
+3. Sign up on the live site yourself, confirm your email, and run one real free scan on a small
+   app of your own. Note the cost in your provider dashboard and read the whole report.
+4. Invite a handful of people you know first. Tell them it is an early version and that a clean
+   result means the attack Arisec tried did not work, not that their AI is secure.
+
 This guide covers **stage 1: a public preview**. Visitors can read the landing page and the
 example report, create an account and run a full scan of the example app against the
 **Arisec demo AI** (a simulated chatbot). Nothing else runs:
@@ -81,22 +103,47 @@ People can also delete their own account from the Plan page.
 - **Privacy notice review.** `/privacy` describes what the app actually stores and is linked
   from sign-up and every footer. It is a plain-English draft, not legal advice: read it, and
   make sure the 30-day backup statement matches your host's snapshot retention.
-- **Licence review.** The image's exact packages are pinned in `constraints.txt` (17 packages,
-  Python 3.12.16, base image pinned by digest). Their licences have not been reviewed yet.
 - **The host itself.** The image was tested locally (below), not yet on a hosting platform
   with a real domain and certificate. Run the smoke test in step 4 there.
 
-## What was tested locally (3 Dec 2026)
+## Dependency licences (reviewed 6 Dec 2026)
 
-The image `arisec:preview` was built and run with Docker 29.3.1 and a throwaway volume:
+Read from the package metadata inside the built image, where every version matches
+`constraints.txt` and nothing else is installed apart from pip:
+
+| Licence | Packages |
+| --- | --- |
+| MIT | annotated-doc, annotated-types, anyio, fastapi, h11, pydantic, pydantic_core, typing-inspection, pip |
+| BSD-3-Clause / BSD | click, httpcore, httpx, idna, starlette, uvicorn |
+| Apache-2.0 | opentelemetry-api |
+| PSF-2.0 | typing_extensions (and Python 3.12.16 itself) |
+| MPL-2.0 | certifi (the list of trusted certificate authorities) |
+
+All are permissive and allow commercial use, including running Arisec as a paid service. None is
+GPL or AGPL. MPL-2.0 only requires sharing changes made to certifi's own files; Arisec uses it
+unmodified. Keep the packages' licence notices if you ever distribute the image itself. The base
+image is Debian with Python; its operating-system packages are used as supplied. This review
+covers licences only, not the packages' security, and is not legal advice. Repeat it whenever
+`constraints.txt` changes.
+
+## What was tested locally (6 Dec 2026)
+
+The image `arisec:preview` was rebuilt from the latest code (including code reading and fix
+requests) and run with Docker 29.10.1 and a throwaway volume, with
+`ARISEC_PUBLIC_ORIGIN=https://arisec.example` and `ARISEC_PROXY_HOPS=1`:
 
 - it refuses to start without an `https://` public origin;
 - it becomes healthy, runs as the unprivileged `arisec` user and cannot write to its own code;
 - all pages load; responses carry HSTS, the CSP and `X-Frame-Options: DENY`, with no server header;
 - sign-up sets an `HttpOnly; SameSite=Strict; Secure` session cookie;
-- a real-AI scan is refused (403) and a request from another origin is refused (403);
-- a demo scan completes and covers all five families;
-- accounts survive a container restart, and `docker stop` exits cleanly (code 0) in about 2 s.
+- a real-AI scan, a free scan on Arisec's key and code reading are all refused in preview mode
+  (403), and a request from another origin is refused (403);
+- a free demo scan completes; its fix request correctly reports nothing to fix when the chosen
+  attack did not get through; the example's fix request loads;
+- a session and its scan survive a container restart, and `docker stop` exits cleanly (code 0).
+
+Not tested yet: the image on Fly.io with a real domain and certificate, real SMTP, and a real
+free scan against a provider (stage 2), including its cost.
 
 ## Stage 2: scanning customers' own AI
 

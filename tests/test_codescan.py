@@ -264,6 +264,21 @@ exports.chat = onRequest(async (req, res) => {
         self.assertIn("part of your website", r["observations"][0]["detail"])
 
 
+class CodeScanPreviewTests(unittest.TestCase):
+    def test_preview_site_does_not_read_code(self):
+        import tempfile
+        from fastapi.testclient import TestClient
+        from arisec.web.app import create_app
+        from test_web import ORIGIN, PASSWORD
+        with tempfile.TemporaryDirectory() as tmp:
+            asgi, app = create_app(data_dir=Path(tmp), public_origin=ORIGIN, secure_cookies=False, demo_only=True)
+            with TestClient(asgi, base_url=ORIGIN) as c:
+                c.post("/api/auth/signup", json={"email": "p@example.test", "password": PASSWORD, "accept_terms": True}, headers=H)
+                r = c.post("/api/code/scan", content=make_zip(LOVABLE_APP), headers={**H, "Content-Type": "application/zip"})
+                self.assertEqual(r.status_code, 403)
+            app.state.jobs.shutdown(5)
+
+
 class CodeScanWebTests(WebCase):
     body, start, finish = CheckTests.body, CheckTests.start, CheckTests.finish
 

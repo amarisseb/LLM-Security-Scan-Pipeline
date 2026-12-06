@@ -416,6 +416,8 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
     async def scan_code(request: Request):
         """Read an uploaded ZIP of the customer's code in memory: find the AI parts, check the code around them."""
         u = user(request)
+        if demo_only:
+            raise HTTPException(403, DEMO_ONLY_DETAIL)
         if request.headers.get("content-type", "").split(";")[0].strip() not in ("application/zip", "application/x-zip-compressed", "application/octet-stream"):
             raise HTTPException(415, "Upload your code as a .zip file.")
         if not code_limiter.allow(u["id"]):
