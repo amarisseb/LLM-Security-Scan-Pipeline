@@ -59,13 +59,13 @@ preview settings. Personal details are set as Fly secrets so they never enter th
 
 ```powershell
 fly auth login                                   # you sign in (opens your browser)
-fly apps create arisec-preview                   # pick another name if taken, and update fly.toml
+fly apps create arisec                           # pick another name if taken, and update fly.toml
 fly volumes create arisec_data --region lhr --size 1 --yes
 fly secrets set ARISEC_OPERATOR="Your Name" ARISEC_CONTACT_EMAIL="you@example.com"
 fly deploy --ha=false                            # exactly one machine: accounts live in one SQLite file
 ```
 
-The site is then at `https://arisec-preview.fly.dev`. For a custom domain later:
+The site is then at `https://arisec.fly.dev`. For a custom domain later:
 `fly certs add yourdomain.com`, add the DNS records it prints at your registrar, then change
 `ARISEC_PUBLIC_ORIGIN` in `fly.toml` and deploy again.
 
