@@ -1,4 +1,4 @@
-# Fly.io configuration for the public demo-only preview. See docs/DEPLOY.md.
+# Fly.io configuration for the public site. See docs/DEPLOY.md.
 #
 # Personal details are NOT kept in this file. Set them as Fly secrets:
 #   fly secrets set ARISEC_OPERATOR="Your Name" ARISEC_CONTACT_EMAIL="you@example.com"
@@ -10,7 +10,9 @@ primary_region = "lhr"            # London: account data stays in the UK region
 
 [env]
   ARISEC_PUBLIC_ORIGIN = "https://arisec.io"
-  ARISEC_DEMO_ONLY = "1"
+  ARISEC_DEMO_ONLY = "0"
+  # Free scans use Arisec's own OpenAI key (a Fly secret); cap them across all accounts.
+  ARISEC_HOUSE_SCANS_PER_DAY = "20"
   # One proxy (Fly's) sits in front and appends the visitor's address to X-Forwarded-For.
   ARISEC_PROXY_HOPS = "1"
   # Sign-up emails through Resend (STARTTLS on 587). The password is the Resend API key,
