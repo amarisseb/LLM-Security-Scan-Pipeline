@@ -231,6 +231,16 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
     def terms_page():
         return Response(legal["terms"], media_type="text/html; charset=utf-8")
 
+    # RFC 9116: where to report a vulnerability in Arisec itself. Only with a configured, well-formed contact.
+    if contact and re.fullmatch(r"[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+", contact):
+        expires = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 180 * 86400))
+        security_txt = (f"Contact: mailto:{contact}\nExpires: {expires}\nPreferred-Languages: en\n"
+                        f"Canonical: {public_origin.rstrip('/')}/.well-known/security.txt\n")
+
+        @app.get("/.well-known/security.txt", include_in_schema=False)
+        def security_txt_file():
+            return Response(security_txt, media_type="text/plain; charset=utf-8")
+
     purged = {"at": 0.0}
 
     def retention():

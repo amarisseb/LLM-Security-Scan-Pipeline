@@ -13,6 +13,12 @@ primary_region = "lhr"            # London: account data stays in the UK region
   ARISEC_DEMO_ONLY = "1"
   # One proxy (Fly's) sits in front and appends the visitor's address to X-Forwarded-For.
   ARISEC_PROXY_HOPS = "1"
+  # Sign-up emails through Resend (STARTTLS on 587). The password is the Resend API key,
+  # set only as a Fly secret: ARISEC_SMTP_PASSWORD.
+  ARISEC_SMTP_HOST = "smtp.resend.com"
+  ARISEC_SMTP_PORT = "587"
+  ARISEC_SMTP_USERNAME = "resend"
+  ARISEC_MAIL_FROM = "no-reply@arisec.io"
 
 # Accounts live in one SQLite file, so run exactly one machine with one volume.
 [mounts]

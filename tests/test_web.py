@@ -1187,6 +1187,25 @@ class PrivacyPageTests(unittest.TestCase):
         self.assertNotIn("%%", r.text)
         self.assertIn("content-security-policy", r.headers)
 
+    def security_txt(self, **kw):
+        with tempfile.TemporaryDirectory() as d:
+            asgi, app = create_app(data_dir=Path(d), public_origin=ORIGIN, secure_cookies=False, **kw)
+            with TestClient(asgi, base_url=ORIGIN) as c:
+                r = c.get("/.well-known/security.txt")
+            app.state.jobs.shutdown(5)
+        return r
+
+    def test_security_txt_names_the_contact_only_when_well_formed(self):
+        r = self.security_txt(contact="security@example.test")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.headers["content-type"].startswith("text/plain"))
+        self.assertIn("Contact: mailto:security@example.test\n", r.text)
+        self.assertRegex(r.text, r"Expires: \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\n")
+        self.assertIn(f"Canonical: {ORIGIN}/.well-known/security.txt", r.text)
+        for bad in (None, "not an address", "a@b.test\nContact: mailto:evil@x.test"):
+            with self.subTest(contact=bad):
+                self.assertEqual(self.security_txt(contact=bad).status_code, 404)
+
     def test_unconfigured_page_says_so_rather_than_inventing_a_contact(self):
         r = self.page()
         self.assertIn("the operator of this Arisec installation", r.text)
