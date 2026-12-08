@@ -944,9 +944,12 @@ class SmtpMailerTests(unittest.TestCase):
         import socket
         s = socket.socket(); s.bind(("127.0.0.1", 0)); port = s.getsockname()[1]; s.close()
         mailer = SmtpMailer(host="127.0.0.1", port=port, username="u", password="smtp-secret-value", sender="no-reply@example.test")
-        with self.assertRaises(MailError) as caught:
+        with self.assertRaises(MailError) as caught, self.assertLogs("arisec.mail", "WARNING") as logged:
             mailer.send("a@example.test", "s", "t")
         self.assertNotIn("smtp-secret-value", str(caught.exception))
+        # the operator learns the error type and stage, never the password or the recipient
+        self.assertIn("at connect", logged.output[0])
+        self.assertFalse(any("smtp-secret-value" in o or "a@example.test" in o for o in logged.output))
 
     def test_bad_settings_are_refused(self):
         from arisec.web.mail import SmtpMailer

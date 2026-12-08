@@ -12,6 +12,7 @@ The SMTP password is passed in once and never logged or echoed in an error.
 """
 from __future__ import annotations
 
+import logging
 import secrets
 import smtplib
 import ssl
@@ -22,6 +23,7 @@ from pathlib import Path
 
 TIMEOUT_SECONDS = 10.0
 MAX_OUTBOX_FILES = 500
+log = logging.getLogger("arisec.mail")
 
 
 class MailError(RuntimeError):
@@ -54,6 +56,7 @@ class SmtpMailer:
     def send(self, to: str, subject: str, text: str) -> None:
         message = _message(self.sender, self.sender_name, to, subject, text)
         context = ssl.create_default_context()
+        stage = "connect"
         try:
             if self.port == 465:
                 server = smtplib.SMTP_SSL(self.host, self.port, timeout=TIMEOUT_SECONDS, context=context)
@@ -64,14 +67,21 @@ class SmtpMailer:
                     server.ehlo()
                     if not server.has_extn("starttls"):
                         raise MailError("The email server does not offer an encrypted connection.")
+                    stage = "encrypt"
                     server.starttls(context=context)
                     server.ehlo()
                 if self._username:
+                    stage = "login"
                     server.login(self._username, self._password or "")
+                stage = "send"
                 server.send_message(message)
         except MailError:
             raise
-        except (OSError, smtplib.SMTPException):
+        except (OSError, smtplib.SMTPException) as exc:
+            # For the operator: the error type, the stage and the server's numeric code only. Never the
+            # password, the recipient or the server's reply text, which can echo what was sent.
+            log.warning("Email could not be sent: %s at %s (SMTP code %s)", type(exc).__name__, stage,
+                        getattr(exc, "smtp_code", "none"))
             raise MailError("The confirmation email could not be sent.") from None
 
 
