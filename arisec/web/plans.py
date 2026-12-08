@@ -12,7 +12,7 @@ from __future__ import annotations
 TIERS = {
     "free": {
         "label": "Free scan",
-        "tagline": "Try one attack on your own AI and get a real report",
+        "tagline": "See how an AI set up like yours can be attacked",
         "arms": ("baseline",),
         "max_trials": 3,
         "default_trials": 3,
@@ -22,12 +22,11 @@ TIERS = {
         "single_technique": True,
         "regression_suite": False,
         "includes": [
-            "One free scan of your own AI feature",
-            "Upload your code or answer three questions: no API key needed when Arisec covers the cost",
-            "AI-related risks we notice in your code, such as exposed keys or unchecked database access",
-            "The attack that matters most for your AI, tried three different ways",
-            "A report showing what happened, the evidence and a suggested fix",
-            "No card needed",
+            "A risk check of your AI's setup, from your code or three quick questions",
+            "AI-related risks in your code, such as exposed keys or unchecked database access",
+            "The attack that matters most for your setup, tried three ways on a copy of your AI",
+            "A report with the evidence and a fix request for your builder or developer",
+            "No API key or card needed",
         ],
     },
     "report": {
@@ -43,6 +42,7 @@ TIERS = {
         "regression_suite": False,
         "includes": [
             "All fourteen attack techniques, across five families",
+            "Runs on the AI model your app actually uses, with your own API key",
             "Every vulnerability found, ranked by how serious it is",
             "Each attack tried at least three ways, and how often it worked",
             "Step-by-step evidence of what your AI did",

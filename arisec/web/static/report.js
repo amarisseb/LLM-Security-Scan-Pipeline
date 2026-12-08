@@ -419,6 +419,15 @@
       metric("Fix", fixValue, rec ? result.arms.filter(function (a) { return a.id === rec; })[0].title : opts.tier === "agent" ? "Replayed and gated by the agent" : "Fixes are verified on the Agent tier", rec ? "pass" : ""));
   }
 
+  /* what was tested, so a result is never read as a test of the live app */
+  function testedNote(result) {
+    var from = result.code_review ? "your code" : result.inventory && result.inventory.model === "described-app" ? "your answers" : "the request you uploaded";
+    var model = result.model && result.model.model ? result.model.model : "the model shown";
+    return add(el("div", "callout"), icon("info"), add(el("div", "stack"), el("strong", "", "What this scan tested"),
+      el("p", "small", "A copy of your AI's setup, built from " + from + ", running on " + model + " with fake customer data and pretend tools. " +
+        "It shows what an AI set up like yours can be made to do. It isn't a test of your live app, which may have protections we couldn't see, or problems this scan didn't try.")));
+  }
+
   window.ArisecReport = {
     mount: function (root, data, opts) {
       opts = opts || {};
@@ -427,7 +436,8 @@
       root.textContent = "";
       if (result.complete === false) root.appendChild(add(el("div", "callout"), icon("info"), el("p", "", "This check is still running. Results fill in as each stage finishes.")));
       if (result.model && result.model.kind === "demo_model") root.appendChild(add(el("div", "callout medium"), icon("flask"),
-        el("p", "", "This scan used the Arisec demo AI, a simulated chatbot for trying Arisec. It shows how a scan and report work, but the results say nothing about a real AI model. Run your free scan with your own model to test your AI.")));
+        el("p", "", "This scan used the Arisec demo AI, a simulated chatbot for trying Arisec. It shows how a scan and report work, but the results say nothing about a real AI model. Run your free scan to check how your own AI is set up.")));
+      else if (!opts.example) root.appendChild(testedNote(result));
       root.appendChild(metrics(result, v, opts));
       var tabs = el("div", "tabs"), panel = el("div");
       tabs.setAttribute("role", "tablist");

@@ -104,8 +104,8 @@ def build(result: dict, vulnerabilities: dict, *, title: str = "", scanned_at: s
 
     name = " ".join(title.split())[:80] or "my app"
     lines = [f"# Security fixes for {name}", "",
-             f"An Arisec security scan{(' on ' + scanned_at) if scanned_at else ''} found problems in how my app "
-             "uses AI. The scan used made-up customer data, so none of my real customers were affected by it. Please make the changes below. Before applying anything, show me what you plan to change "
+             f"An Arisec security scan{(' on ' + scanned_at) if scanned_at else ''} found problems in how my app's "
+             "AI is set up (it tested a copy of the setup, not the live app). The scan used made-up customer data, so none of my real customers were affected by it. Please make the changes below. Before applying anything, show me what you plan to change "
              "and why. If something here doesn't match how my app works, tell me instead of guessing.", ""]
 
     if findings:

@@ -22,7 +22,7 @@
     plan.textContent = "";
     if (u.plan === "free") {
       add(plan, add(el("div", "row"), el("strong", "", "Free plan"), u.free_scan_used ? el("span", "badge", "Scan used") : U.sevBadge("pass", "1 scan left")),
-        el("span", "muted", u.free_scan_used ? "Upgrade to scan with all fourteen attacks and get the fix agent." : "Your free scan runs one attack against your own AI."),
+        el("span", "muted", u.free_scan_used ? "Upgrade to scan with all fourteen attacks and get the fix agent." : "Your free scan checks how your AI is set up, using the attack that matters most."),
         u.free_scan_used ? U.link("See plans", "#/plan", "btn secondary sm") : U.link("Run free scan", "#/new", "btn sm"));
       return;
     }
@@ -211,7 +211,7 @@
   function newCheck(useExample) {
     nav("new"); setCrumbs([["Scans", "#/checks"], ["New scan"]]);
     view.textContent = "";
-    view.appendChild(head("New scan", "Arisec rebuilds how your AI is set up, attacks that copy and records what the AI actually does. Nothing touches your live app."));
+    view.appendChild(head("New scan", "Arisec rebuilds how your AI is set up, from your code or your answers, attacks that copy and records what the AI does. Nothing touches your live app, so results show what an AI set up like yours can be made to do, not a test of the live app itself."));
     var steps = el("div", "steps"), traceDoc = null, inventory = null, codeReview = null;
     function step(n, title, sub) {
       var s = add(el("div", "step locked"), el("span", "marker", String(n)), add(el("div", "content"), add(el("div", "step-title"), el("h2", "", title), el("p", "muted small", sub))));
@@ -441,7 +441,7 @@
     var modelF = field("Model id", model), keyF = field("API key", key, "Used for this check only. Held in memory, never stored or shown again.", "full");
     var roundsF = field("Adaptive rewriting", rounds, "Rewrites failed attacks to probe the fix"), attackerF = field("Attacker model", attacker);
     var trialsF = field("Runs per technique", trials, "More runs give a more reliable success rate");
-    var houseNote = add(el("div", "callout"), icon("info"), el("p", "", "Arisec covers the AI cost of your free scan, so you don't need an API key. Results apply to the model shown: if your app uses a different one, its results may differ."));
+    var houseNote = add(el("div", "callout"), icon("info"), el("p", "", "Arisec covers the AI cost of your free scan, so you don't need an API key. The copy of your AI runs on the model shown: if your app uses a different one, its results may differ. Report and Agent can run on your own model."));
     var demoNote = add(el("div", "callout"), icon("flask"), el("p", "", "The demo AI is a simulated chatbot so you can see how a scan works without an API key. It only works with the example app, doesn't use up your free scan, and its results say nothing about a real model."));
     add(s3.querySelector(".content"), add(el("div", "form-grid"), field("AI model", kind), modelF, keyF, trialsF, roundsF, attackerF), demoNote, houseNote);
 

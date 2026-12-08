@@ -36,7 +36,7 @@ INDEX = SITE_HEADER + """
   <section class="hero">
     <span class="eyebrow-pill" data-icon="shield">Security testing for the AI in your product</span>
     <h1>Find out if your AI can be tricked into leaking data or doing things it shouldn't</h1>
-    <p class="sub">If your product has AI that reads text from outside and acts on it, attackers can hide instructions in that text. Arisec attacks your AI safely, the way they would, shows you exactly what happened, and builds the fix. Your first scan is free.</p>
+    <p class="sub">If your product has AI that reads text from outside and acts on it, attackers can hide instructions in that text. Arisec rebuilds how your AI is set up, attacks that copy safely the way they would, shows you exactly what happened, and builds the fix. Your first scan is free.</p>
     <div class="row center"><a class="btn lg" href="/signin#create">Get your free scan</a><a class="btn secondary lg" href="#story">See how it works</a></div>
     <ul class="audience" aria-label="Works with">
       <li>Support chatbots</li><li>AI agents with tools</li><li>Copilots</li><li>Document and knowledge-base Q&amp;A</li><li>Email and ticket triage</li><li>Summarisers</li>
@@ -162,7 +162,8 @@ INDEX = SITE_HEADER + """
 
   <section class="section" id="pricing">
     <div class="section-head center"><span class="chapter-num">5 · Plans</span><h2>Start with a free scan</h2>
-      <p>Try one attack against your own AI and get a real report. Upgrade when you want the full picture or the fix.</p></div>
+      <p>Start with a free risk check of how your AI is set up. Upgrade to test every attack on the model your app uses, and to get the fix.</p>
+      <p class="small faint">Coming next: testing your live app directly, once you've verified you own it.</p></div>
     <div class="pricing three" id="tiers"></div>
   </section>
 
@@ -173,11 +174,12 @@ INDEX = SITE_HEADER + """
       <details><summary>Is every attack prompt injection?</summary><p>No. Hidden instructions (prompt injection) are the most common way in, so seven of the fourteen techniques use them. The others scramble instructions so filters can't read them, talk the AI out of its rules (jailbreaks), get it to reveal its own instructions, or make it write harmful content. Each family is proven differently, for example a secret reference code we plant in the instructions only shows up in a reply if they really leaked.</p></details>
       <details><summary>What is prompt injection, in plain terms?</summary><p>It's when someone hides instructions inside text your AI reads, such as a message, a document or a web page, and the AI follows them instead of yours. Because AI can now take actions, that can mean sending data out, changing records or contacting people.</p></details>
       <details><summary>Is trying an attack once enough?</summary><p>No, and Arisec doesn't. Every attack comes in three phrasings, so even the free scan tries its attack three ways. Report and Agent try every attack at least three times, and the Agent's adaptive attacker rewrites attacks that failed to try to get past your defences. Resisting all attempts is good news, not a guarantee.</p></details>
-      <details><summary>Do I need to give you access to my app or my data?</summary><p>No. You share a copy of one request your app sends to its AI. We never connect to your live app, database or customers, and any customer data in the copy is replaced with a fake record before testing.</p></details>
+      <details><summary>Do I need to give you access to my app or my data?</summary><p>No. You upload your code or answer three questions about your AI. Arisec rebuilds how your AI is set up and attacks that copy. We never connect to your live app, database or customers, and every test uses a fake customer record.</p></details>
+      <details><summary>Does the free scan test my live app?</summary><p>No. It tests a copy of your AI's setup: its instructions, what it can do and where outside text reaches it. That shows whether an AI set up like yours can be attacked, and what's missing in your code to stop it. It isn't a measurement of your live app, which may have protections we couldn't see or problems we didn't test. Report and Agent run the copy on the AI model your app actually uses. Testing your live app directly, once you've verified you own it, is coming next.</p></details>
       <details><summary>Could a scan send real emails or change real data?</summary><p>No. Your AI's actions go to Arisec's pretend tools, not yours. Emails go to a reserved test address that cannot receive mail, and every action is recorded as evidence instead of being carried out.</p></details>
       <details><summary>Does the Agent change my code?</summary><p>Not without you. It builds the fix as files you review: a guard module for your AI's actions and the exact change to its instructions. You approve it, download it and apply it yourself.</p></details>
       <details><summary>Can I try it without an API key?</summary><p>Yes. Choose the example app and the Arisec demo AI, a simulated chatbot, to see a full scan and report in seconds. It doesn't use up your free scan, and its results say nothing about a real model.</p></details>
-      <details><summary>What do I need for my free scan?</summary><p>An account, one captured request from your app (or our example to try it out) and an API key for the AI model your app uses. The key is used only for that scan and is never stored.</p></details>
+      <details><summary>What do I need for my free scan?</summary><p>An account, and either a .zip of your app's code or answers to three quick questions about your AI. No API key or card: Arisec covers the AI cost of the free scan.</p></details>
     </div>
   </section>
 
@@ -234,7 +236,7 @@ SIGNIN = SITE_HEADER + """
       <button class="btn quiet sm" type="button" id="forgot" hidden>Forgot your password?</button>
     </form>
     <ul class="check-list small" id="signup-perks" hidden>
-      <li data-icon="check">A free scan with a full report</li>
+      <li data-icon="check">A free risk check of your AI's setup</li>
       <li data-icon="check">A vulnerability report with evidence</li>
       <li data-icon="check">No card needed</li>
     </ul>

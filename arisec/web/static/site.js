@@ -69,7 +69,7 @@
   var preview = document.getElementById("preview");
   if (preview) {
     U.api("/api/example").then(function (d) {
-      window.ArisecReport.mount(preview, d, { tier: "report", tab: "findings", upgrade: { label: "See what the Agent adds", href: "#fix" } });
+      window.ArisecReport.mount(preview, d, { example: true, tier: "report", tab: "findings", upgrade: { label: "See what the Agent adds", href: "#fix" } });
       var r = d.result, base = r.arms[0].summary, rec = r.arms.filter(function (a) { return a.id === r.recommendation; })[0];
       var hits = function (s) { return s.attack_hits != null ? s.attack_hits : s.verified_breaches; };
       document.getElementById("ba-before").textContent = hits(base) + " of " + base.attack_runs;
@@ -98,7 +98,7 @@
     function draw() {
       Object.keys(buttons).forEach(function (k) { buttons[k].setAttribute("aria-pressed", String(k === tier)); });
       if (!data) return;
-      window.ArisecReport.mount(report, data, { tier: tier, suiteUrl: "/api/example/suite", fixRequestUrl: "/api/example/fix-request", tab: tier === "agent" ? "agent" : "findings",
+      window.ArisecReport.mount(report, data, { example: true, tier: tier, suiteUrl: "/api/example/suite", fixRequestUrl: "/api/example/fix-request", tab: tier === "agent" ? "agent" : "findings",
         fixPack: { url: "/api/example/fix-pack", zipUrl: "/api/example/fix-pack.zip", readOnly: true },
         upgrade: { label: "Show the Agent view", href: "#agent" } });
       var up = report.querySelector(".locked-panel a.btn");
