@@ -477,6 +477,7 @@ def scan(files: list[SourceFile]) -> dict:
     abilities = _abilities(tools) + (["shows_links_images"] if renders else [])
     return {
         "files_read": len(files),
+        "files": sorted(f.path for f in files),   # shown to the customer so they can see exactly what was read
         "ai_calls": [asdict(c) for c in calls],
         "instructions": instructions,
         "instructions_found_at": instructions_at,

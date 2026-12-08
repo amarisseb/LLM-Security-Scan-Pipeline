@@ -218,7 +218,7 @@
       steps.appendChild(s); return s;
     }
     function state(s, st) { s.classList.remove("locked", "active", "done"); s.classList.add(st); }
-    var s1 = step(1, "Tell us about your AI", "Three quick questions. Developers can upload a captured request instead.");
+    var s1 = step(1, "Tell us about your AI", session.demo_only ? "Three quick questions. Developers can upload a captured request instead." : "Upload your code, or answer three quick questions if you can't share it.");
     var s2 = step(2, "Choose your scan", "Your free scan runs the attack that matters most for your AI. Report runs all fourteen; Agent also tests fixes.");
     var s3 = step(3, "Choose the AI model", "The model your app uses, or the closest one. Arisec sends the attacks to it.");
     var s4 = step(4, "Review and run", "Confirm and start. You can leave the page while it runs.");
@@ -277,8 +277,9 @@
     var zipBtn = el("label", "btn sm"); zipBtn.htmlFor = "code-zip"; add(zipBtn, icon("upload"), "Upload your code (.zip)");
     var codeOut = el("div", "stack"), errC = el("p", "error-text"); errC.setAttribute("role", "alert");
     var codePanel = add(el("div", "dropzone code-intake"),
-      add(el("div", "stack"), el("strong", "", "Fastest: let us read your code"),
-        el("span", "muted small", "We find where your app uses AI and fill in the questions below for you to check. Your code is read once, never run and never kept.")),
+      add(el("div", "stack"), el("strong", "", "Upload your app's code"),
+        el("span", "muted small", "Arisec finds where your app uses AI, how it's set up and what it can do. Your code is read once in memory, never run and never kept, and you'll see every file we read."),
+        el("span", "muted small", "Only the parts that use AI are needed. If you'd rather not share everything, zip just the folders that talk to your AI (often the server, API or functions folder).")),
       add(el("div", "row"), zipBtn, zip),
       add(el("details", "help"), el("summary", "", "How do I get a .zip of my code?"),
         add(el("div"), add(el("ul"),
@@ -286,7 +287,7 @@
           el("li", "", "Built with an AI app builder or website tool: use its export, download or “sync to GitHub” option, then download the ZIP."),
           el("li", "", "Workflow tools that export to a file (for example n8n or Flowise): zip the exported file."),
           el("li", "", "Code on your computer: zip the project folder, leaving out dependency and build folders (10 MB at most).")),
-          el("p", "", "Any language works. No code to download, for example a chatbot set up entirely in a website builder? Answer the three questions below instead."))),
+          el("p", "", "Any language works. No code to download, for example a chatbot set up entirely in a website builder? Answer the three questions underneath instead."))),
       errC, codeOut);
     function showCode(r) {
       codeOut.textContent = "";
@@ -305,6 +306,14 @@
         codeOut.appendChild(add(el("div", "panel"), add(el("div", "panel-head"), add(el("div", "stack"), el("h3", "", "Noticed in your code"),
           el("span", "muted small", "Patterns that suggest a risk, not proven attacks. They are added to your report."))), add(el("div", "panel-body"), list)));
       }
+      if (r.files && r.files.length) {
+        var shown = r.files.slice(0, 300), fl = el("ul", "files-read");
+        shown.forEach(function (p) { fl.appendChild(el("li", "mono small", p)); });
+        if (r.files.length > shown.length) fl.appendChild(el("li", "faint small", "and " + (r.files.length - shown.length) + " more"));
+        codeOut.appendChild(add(el("details", "help"), el("summary", "", "See the " + U.plural(r.files.length, "file", "files") + " we read"),
+          add(el("div", "stack"), el("p", "muted small", "Only these files were read. Dependency folders, build output, images and other binary files were skipped. Nothing was run or kept."), fl)));
+      }
+      fallback.open = true; fallbackSummary.textContent = "Check what we found, then continue";
       if (r.draft.instructions) instr.value = r.draft.instructions;
       view.querySelectorAll("input[name=ability], input[name=input]").forEach(function (c) {
         c.checked = (c.name === "ability" ? r.draft.abilities : r.draft.inputs).indexOf(c.value) >= 0;
@@ -321,7 +330,10 @@
         .then(function () { zipBtn.classList.remove("disabled"); zip.value = ""; });
     });
     var previewNote = session.demo_only ? add(el("div", "callout"), icon("info"), el("p", "", "This site is a preview. You can run a full scan of the example app against the Arisec demo AI, a simulated chatbot. Scanning your own AI is coming soon.")) : null;
-    add(s1.querySelector(".content"), previewNote, session.demo_only ? null : codePanel, describeForm, devPanel, result1);
+    /* code is the main route; the three questions are the fallback for people who can't share code */
+    var fallbackSummary = el("summary", "", "Can't share your code? Answer three questions instead (less accurate)");
+    var fallback = add(el("details", "help describe-fallback"), fallbackSummary, describeForm);
+    add(s1.querySelector(".content"), previewNote, session.demo_only ? null : codePanel, session.demo_only ? describeForm : fallback, devPanel, result1);
     var lines = [];
     file.addEventListener("change", function () {
       var f = file.files[0]; if (!f) return;

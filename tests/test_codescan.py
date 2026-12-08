@@ -56,6 +56,13 @@ class IntakeTests(unittest.TestCase):
             "logo.png": b"\x89PNG", "src/blob.js": b"\x00\x01binary", "README.md": "# hi", "src/vendor.min.js": "x"}))
         self.assertEqual([f.path for f in files], ["src/app.ts"])
 
+    def test_scan_lists_exactly_the_files_read(self):
+        result = codescan.scan(codescan.read_zip(make_zip({**LOVABLE_APP, "node_modules/x/index.js": "x", "../../etc/passwd.ts": "x"})))
+        self.assertEqual(result["files_read"], len(result["files"]))
+        self.assertEqual(result["files"], sorted(result["files"]))
+        self.assertIn("supabase/functions/chat/index.ts", result["files"])
+        self.assertFalse(any("node_modules" in p or ".." in p for p in result["files"]))
+
     def test_refuses_what_is_not_a_zip_or_has_no_code(self):
         for data, words in ((b"not a zip", "not a ZIP"), (make_zip({"README.md": "hi"}), "couldn't find any code")):
             with self.subTest(words=words), self.assertRaises(codescan.CodeScanError) as cm:
