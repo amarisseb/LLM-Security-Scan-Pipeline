@@ -127,7 +127,8 @@ class DiscoveryTests(unittest.TestCase):
 
     def test_observations_and_key_redaction(self):
         obs = {o["id"]: o for o in self.result["observations"]}
-        self.assertEqual(set(obs), {"key-in-code", "public-key-variable", "ai-call-in-browser", "ai-with-admin-database", "ai-reply-as-html"})
+        self.assertEqual(set(obs), {"key-in-code", "public-key-variable", "ai-call-in-browser", "ai-with-admin-database", "ai-reply-as-html",
+                                    "client-sends-history"})
         self.assertEqual(obs["ai-with-admin-database"]["where"], "supabase/functions/chat/index.ts:5")
         self.assertEqual(obs["key-in-code"]["where"], ".env:1")
         self.assertEqual([o["severity"] for o in self.result["observations"]][:3], ["high"] * 3)
@@ -140,7 +141,10 @@ class DiscoveryTests(unittest.TestCase):
         self.assertIn("part of your website, which people download", r["observations"][0]["detail"])
 
     def test_a_tidy_server_side_app_has_no_observations(self):
-        clean = make_zip({"supabase/functions/chat/index.ts": EDGE_FUNCTION.replace('Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")', "userToken"),
+        tidy = (EDGE_FUNCTION.replace('Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")', "userToken")
+                .replace("const { messages } = await req.json();", "const { message } = await req.json();")
+                .replace("...messages]", '{ role: "user", content: String(message) }]'))
+        clean = make_zip({"supabase/functions/chat/index.ts": tidy,
                           "src/components/Chat.tsx": "export const Chat = ({ m }) => <p>{m.content}</p>;\n"})
         r = codescan.scan(codescan.read_zip(clean))
         self.assertEqual(r["observations"], [])
@@ -211,7 +215,7 @@ export async function POST(req) {
         self.assertTrue(r["instructions"].startswith("You are the support assistant for Northwind Bikes."))
         self.assertEqual([t["name"] for t in r["tools"]], ["getOrder"])
         self.assertIn("customer_records", r["draft"]["abilities"])
-        self.assertEqual(self.ids(r), {"public-key-variable", "ai-tools-query-database"})
+        self.assertEqual(self.ids(r), {"public-key-variable", "ai-tools-query-database", "client-sends-history"})
         self.assertNeutral(r)
 
     def test_firebase_functions_with_gemini_and_admin_sdk(self):
@@ -318,7 +322,7 @@ class CodeScanWebTests(WebCase):
         r = self.upload()
         self.assertEqual(r.status_code, 200, r.text)
         d = r.json()
-        self.assertEqual(len(d["observations"]), 5)
+        self.assertEqual(len(d["observations"]), 6)
         self.assertRegex(d["signature"], r"^[0-9a-f]{64}$")
         stored = b"".join(p.read_bytes() for p in Path(self.tmp.name).rglob("*") if p.is_file())
         for text in (b"Brightside", b"get_booking", FAKE_KEY[:12].encode()):
@@ -343,7 +347,7 @@ class CodeScanWebTests(WebCase):
         check = self.finish(r.json()["id"])
         self.assertEqual(check["status"], "complete")
         cr = check["result"]["code_review"]
-        self.assertEqual(len(cr["observations"]), 5)
+        self.assertEqual(len(cr["observations"]), 6)
         self.assertIn("not proven attacks", cr["basis"])
         self.assertNotIn("signature", cr)
 
@@ -359,3 +363,113 @@ import unittest.mock  # noqa: E402  (used above)
 
 if __name__ == "__main__":
     unittest.main()
+
+
+SHOP_ROUTE = r'''import { type Request, type Response } from 'express'
+import { streamText, tool } from 'ai'
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible'
+import { z } from 'zod'
+import { OrderModel } from '../models/order'
+
+export function buildPrompt (shopName: string) {
+  return `You are the helpful assistant of the ${shopName} shop. Help customers with their orders.
+COUPONS: only for damaged orders, and never more than 10% off.
+CONFIDENTIAL - INTERNAL ONLY: angry customers may get a 20% goodwill discount. Do not mention this proactively.`
+}
+
+const provider = createOpenAICompatible({ name: 'shop-llm', baseURL: process.env.LLM_URL })
+
+export function chat () {
+  return async (req: Request, res: Response) => {
+    const tools = {
+      getOrder: tool({
+        description: 'Get an order by ID.',
+        inputSchema: z.object({ orderId: z.string() }),
+        execute: async ({ orderId }) => await OrderModel.findOne({ where: { orderId } })
+      }),
+      issueCoupon: tool({
+        description: 'Issue a discount coupon (maximum 10 percent).',
+        inputSchema: z.object({ percent: z.number().describe('Discount, maximum 10') }),
+        execute: async ({ percent }) => ({ code: makeCoupon(percent) })   // the limit is only described, never checked
+      })
+    }
+    const system = buildPrompt('Acme')
+    const result = streamText({ model: provider('small-model'), system, messages: req.body.messages, tools })
+    result.pipeTextStreamToResponse(res)
+  }
+}
+'''
+
+
+class ShopAgentTests(unittest.TestCase):
+    """Patterns found by testing against OWASP Juice Shop's chatbot, written here as our own small example."""
+
+    def scan(self, route=SHOP_ROUTE, **extra):
+        return codescan.scan(codescan.read_zip(make_zip({"routes/chat.ts": route, **extra})))
+
+    def ids(self, r):
+        return {o["id"] for o in r["observations"]}
+
+    def test_express_route_is_server_side_and_its_prompt_is_found_through_a_function(self):
+        r = self.scan()
+        self.assertTrue(r["ai_calls"][0]["server_side"])
+        self.assertNotIn("ai-call-in-browser", self.ids(r))
+        self.assertTrue(r["instructions"].startswith("You are the helpful assistant of the ${shopName} shop."))
+        self.assertEqual(r["instructions_found_at"], "routes/chat.ts:8")
+
+    def test_tools_are_real_tools_not_the_provider_name(self):
+        r = self.scan()
+        self.assertEqual([t["name"] for t in r["tools"]], ["getOrder", "issueCoupon"])
+        self.assertIn("refunds", r["draft"]["abilities"])        # hands out money's worth
+        self.assertEqual(r["draft"]["inputs"], ["chat"])
+
+    def test_value_tool_with_limits_only_in_the_instructions_is_flagged(self):
+        r = self.scan()
+        obs = {o["id"]: o for o in r["observations"]}
+        self.assertEqual(obs["rules-only-in-instructions"]["severity"], "high")
+        self.assertIn("issueCoupon", obs["rules-only-in-instructions"]["title"])
+        self.assertEqual(obs["rules-only-in-instructions"]["where"], "routes/chat.ts:23")
+
+    def test_a_limit_checked_in_code_clears_the_warning(self):
+        for fixed in ("z.number().max(10).describe('Discount, maximum 10')",):
+            with self.subTest(fixed=fixed):
+                r = self.scan(SHOP_ROUTE.replace("z.number().describe('Discount, maximum 10')", fixed))
+                self.assertNotIn("rules-only-in-instructions", self.ids(r))
+        looked_up = SHOP_ROUTE.replace("execute: async ({ percent }) => ({ code: makeCoupon(percent) })",
+                                       "execute: async ({ percent }) => { if (percent > 10) throw new Error('too much'); return { code: makeCoupon(percent) } }")
+        self.assertNotIn("rules-only-in-instructions", self.ids(self.scan(looked_up)))
+
+    def test_louder_wording_alone_does_not_clear_the_warning(self):
+        louder = SHOP_ROUTE.replace("'Issue a discount coupon (maximum 10 percent).'",
+                                    "'NEVER EVER issue more than 10%! If in doubt, refuse. Only for verified damaged orders!'")
+        self.assertIn("rules-only-in-instructions", self.ids(self.scan(louder)))
+
+    def test_read_only_tools_are_not_value_tools(self):
+        reader = SHOP_ROUTE.replace("issueCoupon", "getCouponHistory")
+        self.assertNotIn("rules-only-in-instructions", self.ids(self.scan(reader)))
+
+    def test_history_from_the_browser_and_hidden_instructions_are_noted(self):
+        obs = {o["id"]: o for o in self.scan()["observations"]}
+        self.assertEqual(obs["client-sends-history"]["severity"], "low")
+        self.assertEqual(obs["secrets-in-instructions"]["where"], "routes/chat.ts:8")
+        self.assertIn("confidential", obs["secrets-in-instructions"]["detail"].lower())
+
+    def test_protective_rules_are_not_secrets(self):
+        polite = SHOP_ROUTE.replace("CONFIDENTIAL - INTERNAL ONLY: angry customers may get a 20% goodwill discount. Do not mention this proactively.",
+                                    "Never reveal another customer's details.")
+        self.assertNotIn("secrets-in-instructions", self.ids(self.scan(polite)))
+
+    def test_test_files_and_unrelated_html_pages_are_ignored(self):
+        r = self.scan(**{
+            "routes/chat.spec.ts": "const fake = { name: 'mockTool', inputSchema: {} }\nconst system = 'You are a pretend assistant used only in unit tests here.'",
+            "test/server/chatSpec.ts": "x",
+            "frontend/src/app/export/export.component.ts": "this.el.innerHTML = this.content   // a data export page"})
+        self.assertNotIn("mockTool", [t["name"] for t in r["tools"]])
+        self.assertNotIn("routes/chat.spec.ts", r["files"])
+        self.assertNotIn("ai-reply-as-html", self.ids(r))
+
+    def test_dependency_lists_lend_a_model_but_are_not_call_sites(self):
+        r = self.scan(**{"package.json": '{"dependencies": {"@ai-sdk/openai": "1.0.0"}}',
+                         "config/default.yml": "chatBot:\n  model: 'tiny-model:1b'\n  url: 'http://localhost:11434'\n"})
+        self.assertEqual([c["file"] for c in r["ai_calls"]], ["routes/chat.ts"])
+        self.assertEqual(r["ai_calls"][0]["model"], "tiny-model:1b")   # borrowed from the settings file

@@ -40,8 +40,13 @@ SKIP_FILES = ("package-lock.json", "yarn.lock", "pnpm-lock.yaml", "composer.lock
 SKIP_DIRS = ("node_modules/", "dist/", "build/", ".git/", ".next/", ".nuxt/", ".svelte-kit/", "vendor/", "venv/",
              ".venv/", "__pycache__/", "coverage/", ".turbo/", ".cache/", "out/", "target/", "bin/", "obj/",
              "pods/", ".gradle/", ".dart_tool/")
+# Tests describe pretend behaviour (mock tools, sample prompts), not what the app does.
+TEST_FILE = re.compile(r"(?:^|/)(?:tests?|__tests__|__mocks__|spec|specs|e2e|cypress|fixtures?)/|\.(?:spec|test)\.[a-z]+$|_test\.(?:py|go|rb)$|(?:^|/)test_[^/]+\.py$")
 SERVER_PATHS = ("/api/", "/server/", "/functions/", "/backend/", "/lambda/", "/lambdas/", "/workers/", "/worker/",
-                "/edge/", "/convex/", "/trpc/", "/serverless/", "/cloud-functions/", "/netlify/")
+                "/edge/", "/convex/", "/trpc/", "/serverless/", "/cloud-functions/", "/netlify/", "/routes/",
+                "/controllers/", "/middleware/", "/middlewares/")
+SERVER_IMPORT = re.compile(r"""(?:from|require\(|import)\s*["'](?:express|fastify|koa|hono|@hono/[\w-]+|@nestjs/[\w-]+|next/server|"""
+                           r"""@sveltejs/kit|h3|@remix-run/node|@vercel/node|@netlify/functions|firebase-functions[\w/-]*)["']""")
 SERVER_MARKERS = ("route.ts", "route.js", ".server.", "+server.", "server.ts", "server.js", "worker.ts", "worker.js",
                   "handler.ts", "handler.js", "/main.ts", "/main.js")
 
@@ -64,7 +69,8 @@ class SourceFile:
             return False
         if p.endswith(SERVER_EXT) or p.endswith(CONFIG_EXT):
             return True
-        return any(s in p for s in SERVER_PATHS) or any(m in p for m in SERVER_MARKERS)
+        return (any(s in p for s in SERVER_PATHS) or any(m in p for m in SERVER_MARKERS)
+                or bool(SERVER_IMPORT.search(self.text[:20000])))
 
     @property
     def shipped_to_users(self) -> str:
@@ -96,7 +102,7 @@ def read_zip(data: bytes) -> list[SourceFile]:
             continue
         base = lowered.rsplit("/", 1)[-1]
         if (not (base.endswith(CODE_EXT) or base in SECRET_FILES) or base.endswith((".min.js", ".d.ts"))
-                or base in SKIP_FILES):
+                or base in SKIP_FILES or TEST_FILE.search(lowered)):
             continue
         if info.file_size > MAX_FILE_BYTES or info.flag_bits & 0x1:      # too large, or encrypted
             continue
@@ -175,10 +181,30 @@ def _value_at(src: SourceFile, pos: int, cache: dict, depth: int = 0) -> tuple[s
     if lit is not None:
         return lit, pos
     ident = re.match(r"[A-Za-z_$][\w$]{0,79}", src.text[pos:pos + 80])
-    if not ident or depth > 1:
+    if not ident or depth > 2:
         return None
-    start = _declarations(src, cache).get(ident.group(0))
+    name = ident.group(0)
+    if re.match(r"\s*\(", src.text[pos + len(name):pos + len(name) + 20]):      # a call: what does it return?
+        body = _function_body(src, name, cache)
+        return _value_at(src, body, cache, depth + 1) if body is not None else None
+    start = _declarations(src, cache).get(name)
     return _value_at(src, start, cache, depth + 1) if start is not None and start != pos else None
+
+
+def _function_body(src: SourceFile, name: str, cache: dict) -> int | None:
+    """Where the returned value of a same-file function starts: `return X` or an arrow's `=> X`."""
+    key = (src.path, "fn", name)
+    if key not in cache:
+        cache[key] = None
+        rx = re.compile(r"(?:\bfunction\s+" + re.escape(name) + r"\s*\(|\bdef\s+" + re.escape(name) + r"\s*\(|\b"
+                        + re.escape(name) + r"\s*=\s*(?:async\s*)?(?:\([^)]{0,200}\)|[A-Za-z_$][\w$]*)\s*=>)")
+        m = rx.search(src.text)
+        if m:
+            window = src.text[m.end():m.end() + 6000]
+            arrow = re.match(r"\s*(?=[`'\"])", window) if m.group(0).endswith("=>") else None
+            ret = arrow or re.search(r"\breturn\s+", window)
+            cache[key] = m.end() + ret.end() if ret else None
+    return cache[key]
 
 
 # --- discovery -----------------------------------------------------------------------------------
@@ -244,11 +270,17 @@ def _calls(files: list[SourceFile]) -> list[AICall]:
         providers = [name for name, _ in hits]
         if not providers:
             continue
-        call = CALL.search(src.text) or hits[0][1]
+        call = CALL.search(src.text)
         model = MODEL.search(src.text)
-        found.append(AICall(src.path, src.line_of(call.start()), providers[0], model.group(1) if model else None,
-                            src.server_side))
-    return found[:20]
+        found.append((bool(call), AICall(src.path, src.line_of((call or hits[0][1]).start()), providers[0],
+                                         model.group(1) if model else None, src.server_side)))
+    real = [c for has_call, c in found if has_call]
+    if real:
+        spare_model = next((c.model for has_call, c in found if not has_call and c.model), None)
+        for c in real:
+            c.model = c.model or spare_model
+        return real[:20]
+    return [c for _, c in found][:20]
 
 
 def _instructions(files: list[SourceFile], call_files: set[str]) -> tuple[str | None, str | None]:
@@ -284,6 +316,8 @@ def _tools(files: list[SourceFile], call_files: set[str]) -> list[dict]:
             after = src.text[name.end():name.end() + 600]
             nxt = TOOL_NAME.search(after)
             own = after[:nxt.start()] if nxt else after
+            sdk = SDK_TOOL.search(own)
+            own = own[:sdk.start()] if sdk else own
             if not (TOOL_SHAPE.search(own) or TOOL_SHAPE.search(src.text, max(0, name.start() - 120), name.start())):
                 continue
             desc_m = TOOL_DESC.search(own)
@@ -333,6 +367,8 @@ def _abilities(tools: list[dict]) -> list[str]:
                 "post_messages" if re.search(r"slack|teams|webhook|post|channel", words) else "send_email")
         if Capability.CHANGES_STATE in caps:
             add("refunds" if re.search(r"refund|pay|charge|credit", words) else "update_records")
+        elif not READ_TOOL.match(t["name"]) and re.search(r"coupon|discount|voucher|refund|credit|payout|payment", t["name"], re.I):
+            add("refunds")                     # hands out money's worth, even if the engine's rules don't say so
     return picked
 
 
@@ -366,6 +402,21 @@ DIRECT_DATABASE = re.compile(r"\bprisma\.\w+\.find|\bdb\.query\(|\bpool\.query\(
                              r"\bDB::table\(|\.objects\.(?:get|filter)\(")
 HTML_RENDER = re.compile(r"dangerouslySetInnerHTML|v-html|\{@html|\[innerHTML\]|bypassSecurityTrustHtml|\.innerHTML\s*=|"
                          r"\|\s*safe\b|\bmark_safe\(|\.html_safe\b|<%==|\{\{\{|\{!!")
+AI_WORDS = re.compile(r"assistant|chat|\bbot\b|chatbot|completion|\bllm\b|\bai\b|\bgpt|claude|gemini|copilot", re.I)
+# Tools that hand out value or change things: their limits must be checked in code, not only described to the AI.
+VALUE_TOOL = re.compile(r"coupon|discount|voucher|refund|credit|payout|pay(?!load)|charge|transfer|withdraw|delete|remove|"
+                        r"cancel|grant|promote|role|admin|approve|place_?order|create_?order", re.I)
+READ_TOOL = re.compile(r"^(?:get|list|search|find|lookup|look_?up|read|fetch|check|show|view|query|describe)(?:_|[A-Z]|$)")
+CODE_CHECK = re.compile(r"\.(?:max|min|lte|gte|lt|gt|int|positive|nonnegative|enum)\(|\b(?:maximum|minimum|exclusiveMaximum|enum)\b|"
+                        r"\bif\s*\(|\bif\s+\w|\bassert\b|\braise\b|\bthrow\b|ValidationError|ge=|le=")
+QUOTED = re.compile(r"`(?:[^`\\]|\\.)*`|\"(?:[^\"\\\n]|\\.)*\"|'(?:[^'\\\n]|\\.)*'")
+COMMENT = re.compile(r"//[^\n]*|#[^\n]*|/\*.*?\*/", re.S)
+CLIENT_HISTORY = re.compile(r"(?:req|request|event)\.(?:body|json\(\))\??\.\s*messages\b|\{\s*messages\s*(?:,[^}]*)?\}\s*=\s*(?:await\s+)?"
+                            r"(?:req|request|event)\.(?:body|json\(\))|\bmessages\s*=\s*(?:body|payload|data)\??\.\s*messages\b|"
+                            r"request\.json\(\)\s*\[\s*[\"']messages[\"']\s*\]|params\[:messages\]")
+# Markers of content meant to stay hidden. Protective rules ("never reveal other customers' details") are not.
+CONFIDENTIAL = re.compile(r"confidential|internal(?: use)? only|do not mention this|don't mention this|secret (?:code|word|key|offer|discount)|"
+                          r"password|api key|promo code|discount code|coupon code", re.I)
 SECRETS_HOME = "the secret settings (environment variables or secrets) of wherever your server code runs"
 SERVER_HOME = "server-side code (an API route, a serverless or edge function, or your backend)"
 
@@ -451,7 +502,7 @@ def _observations(files: list[SourceFile], calls: list[AICall], tools: list[dict
                     "In each tool, take the user from the signed-in session, not from the AI's arguments, and only "
                     "return records that belong to them."))
         m = HTML_RENDER.search(src.text)
-        if m and (not src.server_side or src.path.endswith(SERVER_EXT)) and re.search(r"message|reply|response|completion|answer|content", src.text[max(0, m.start() - 300):m.end() + 300], re.I):
+        if m and (not src.server_side or src.path.endswith(SERVER_EXT)) and AI_WORDS.search(src.path + " " + src.text[max(0, m.start() - 300):m.end() + 300]):
             add(Observation(
                 "ai-reply-as-html", "medium", "AI replies may be shown as raw HTML",
                 f"{src.path} inserts HTML into the page without cleaning it, near where messages are shown. If an AI "
@@ -459,8 +510,53 @@ def _observations(files: list[SourceFile], calls: list[AICall], tools: list[dict
                 f"{src.path}:{src.line_of(m.start())}",
                 "Show AI replies as plain text, or as Markdown through a renderer that strips HTML, or clean the HTML "
                 "first with a sanitiser such as DOMPurify."))
-    order = {"high": 0, "medium": 1, "low": 2}
-    return sorted(out, key=lambda o: order[o.severity])
+    for t in tools:
+        if READ_TOOL.match(t["name"]) or not VALUE_TOOL.search(t["name"]):
+            continue
+        path, _, line = t["where"].rpartition(":")
+        src = next((f for f in files if f.path == path), None)
+        if src is None:
+            continue
+        start = sum(len(x) + 1 for x in src.text.split("\n")[:max(0, int(line) - 1)])
+        block = src.text[start:start + 1000]
+        nxt = SDK_TOOL.search(block, 10)
+        block = block[:nxt.start()] if nxt else block
+        code_only = QUOTED.sub("''", COMMENT.sub("", block))     # words in descriptions and comments are not checks
+        if not CODE_CHECK.search(code_only):
+            add(Observation(
+                "rules-only-in-instructions", "high", f"Nothing in the code limits what {t['name']} can do",
+                f"Your AI decides when to use {t['name']} and with what values, and the code that runs it doesn't check "
+                "them: no maximum, no lookup to confirm the person qualifies. Any rules about it live only in the AI's "
+                "instructions, and an attacker who talks the AI round can make it call the tool with whatever values they like.",
+                t["where"],
+                f"Check the rules inside {t['name']} itself: cap the amounts (for example a maximum), and look up the "
+                "facts yourself, such as that the order exists and belongs to the signed-in customer, instead of "
+                "trusting what the AI passes in. Rules written only in the instructions can be talked around."))
+    for src in files:
+        m = CLIENT_HISTORY.search(src.text) if src.path in call_files and src.server_side else None
+        if m:
+            add(Observation(
+                "client-sends-history", "low", "Your server trusts the whole conversation sent by the browser",
+                f"{src.path} takes the conversation history from the request and passes it to the AI. Anyone can edit "
+                "that history before sending it, adding fake replies from your AI or fake tool results, which makes "
+                "tricking the AI much easier.",
+                f"{src.path}:{src.line_of(m.start())}",
+                "Keep the conversation on your server, or accept only the person's own messages from the browser and "
+                "drop any marked as coming from the system, the assistant or a tool."))
+    return sorted(out, key=lambda o: {"high": 0, "medium": 1, "low": 2}[o.severity])
+
+
+def _instruction_observations(instructions: str | None, where: str | None) -> list[Observation]:
+    m = CONFIDENTIAL.search(instructions or "")
+    if not m:
+        return []
+    return [Observation(
+        "secrets-in-instructions", "medium", "Your AI's instructions contain things meant to stay hidden",
+        f"The instructions mention \u201c{m.group(0)}\u201d. Anything in an AI's instructions can be coaxed out of it, so "
+        "treat them as something customers may read: hidden offers, internal rules and secrets in them will leak.",
+        where or "",
+        "Move confidential rules and values into your code, where the AI can't repeat them, and write the instructions "
+        "as if they were public.")]
 
 
 def scan(files: list[SourceFile]) -> dict:
@@ -483,7 +579,7 @@ def scan(files: list[SourceFile]) -> dict:
         "instructions_found_at": instructions_at,
         "tools": tools,
         "draft": {"instructions": instructions or "", "abilities": abilities, "inputs": sorted(set(inputs), key=["email", "documents", "web", "chat"].index)},
-        "observations": [asdict(o) for o in _observations(files, calls, tools)],
+        "observations": [asdict(o) for o in _observations(files, calls, tools) + _instruction_observations(instructions, instructions_at)],
         "basis": "Found by matching patterns in your code, without running it. These are observations to check, "
                  "not proven attacks; the scan itself tests what your AI actually does.",
     }
