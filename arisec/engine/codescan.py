@@ -579,7 +579,8 @@ def scan(files: list[SourceFile]) -> dict:
         "instructions_found_at": instructions_at,
         "tools": tools,
         "draft": {"instructions": instructions or "", "abilities": abilities, "inputs": sorted(set(inputs), key=["email", "documents", "web", "chat"].index)},
-        "observations": [asdict(o) for o in _observations(files, calls, tools) + _instruction_observations(instructions, instructions_at)],
+        "observations": [asdict(o) for o in sorted(_observations(files, calls, tools) + _instruction_observations(instructions, instructions_at),
+                                                       key=lambda o: {"high": 0, "medium": 1, "low": 2}[o.severity])],
         "basis": "Found by matching patterns in your code, without running it. These are observations to check, "
                  "not proven attacks; the scan itself tests what your AI actually does.",
     }
