@@ -155,8 +155,8 @@ def build(result: dict, vulnerabilities: dict, *, title: str = "", scanned_at: s
         lines.append("")
 
     lines += ["## When you're done", "",
-              "- Keep everything the AI is meant to do working: answering customers, looking things up for them, "
-              "and sending messages to the right person.",
+              "- Keep everything the AI is meant to do working, such as answering customers and using its tools for "
+              "the person asking.",
               "- Don't rely on changing the AI's instructions alone; the fixes in code are what stop the attack.",
               "- Never put API keys or passwords in the code or in this conversation.",
               "- Tell me what you changed, so I can run the Arisec scan again and confirm the problems are closed.", ""]

@@ -569,7 +569,9 @@ def scan(files: list[SourceFile]) -> dict:
     inputs = [name for name, rx in INPUT_HINTS if any(rx.search(f.text) for f in files if f.path in call_files)]
     if not inputs:
         inputs.append("chat")              # the usual route; the customer confirms or changes it
-    renders = any(RENDERS.search(f.text) for f in files if not f.server_side)
+    # formatting only matters where AI replies are shown, not on every page that uses a renderer
+    renders = any(m and AI_WORDS.search(f.path + " " + f.text[max(0, m.start() - 300):m.end() + 300])
+                  for f in files if not f.server_side for m in [RENDERS.search(f.text)])
     abilities = _abilities(tools) + (["shows_links_images"] if renders else [])
     return {
         "files_read": len(files),
