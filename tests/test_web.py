@@ -1088,6 +1088,32 @@ class HouseKeyTests(unittest.TestCase):
         r, _ = self.run_house()
         self.assertEqual(r.status_code, 402)
 
+    def test_listed_tester_can_rerun_free_scans_within_the_site_cap(self):
+        self.make(testers=frozenset({"H@Example.test"}), house_scans_per_day=2)
+        for _ in range(2):
+            r, _ = self.run_house()
+            self.assertEqual(r.status_code, 202, r.text)
+            self.finish(r.json()["id"])
+            self.assertFalse(self.client.get("/api/session").json()["user"]["free_scan_used"])
+        r, _ = self.run_house()                       # Arisec's daily cap still protects the bill
+        self.assertEqual(r.status_code, 429)
+
+    def test_other_accounts_still_get_one_free_scan(self):
+        self.make(testers=frozenset({"someone-else@example.test"}))
+        r, _ = self.run_house()
+        self.finish(r.json()["id"])
+        self.assertTrue(self.client.get("/api/session").json()["user"]["free_scan_used"])
+        self.assertEqual(self.run_house()[0].status_code, 402)
+
+    def test_tester_address_must_be_confirmed_when_email_is_checked(self):
+        from arisec.web.mail import OutboxMailer
+        self.outbox = tempfile.TemporaryDirectory()
+        self.addCleanup(self.outbox.cleanup)
+        self.make(testers=frozenset({"h@example.test"}), mailer=OutboxMailer(Path(self.outbox.name)))
+        r, _ = self.run_house()
+        self.assertEqual(r.status_code, 403)          # unconfirmed: not even the first scan, let alone reruns
+        self.assertFalse(self.app.state.store.house_scans_since(0))
+
     def test_only_free_scans_on_offered_models(self):
         self.make()
         with patch.object(plans, "allows", lambda plan, tier: True):

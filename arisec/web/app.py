@@ -145,7 +145,8 @@ def _legal_page(name: str, operator: str | None, contact: str | None, retention_
 def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, local_lab: dict | None = None,
                extra_origins=(), demo_only: bool = False, operator: str | None = None, contact: str | None = None,
                retention_days: int = RETENTION_DAYS, proxy_hops: int = 0, mailer=None,
-               house_keys: dict[str, str] | None = None, house_scans_per_day: int = HOUSE_SCANS_PER_DAY):
+               house_keys: dict[str, str] | None = None, house_scans_per_day: int = HOUSE_SCANS_PER_DAY,
+               testers: frozenset[str] = frozenset()):
     """demo_only: a public preview. Only the simulated demo AI runs, so the server never calls a model
     provider, never receives an API key and never stores a customer's request.
 
@@ -159,6 +160,12 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
     if public_origin.startswith("https://") and getattr(mailer, "kind", None) == "outbox":
         raise ValueError("The local outbox is only for a server on this computer.")
     verification = mailer is not None
+    # The operator's own test accounts: free scans may be re-run. Site-wide daily caps still apply, and the
+    # address must be confirmed, so the list cannot be claimed by signing up with someone else's address.
+    testers = frozenset(e.strip().lower() for e in testers if e and e.strip())
+
+    def is_tester(u: dict) -> bool:
+        return u["email"].lower() in testers and (u["email_verified"] or not verification)
     # Arisec's own provider keys, for free scans only. Held here and never sent to a browser or logged.
     house = {p: k for p, k in (house_keys or {}).items() if p in HOUSE_MODELS and k} if not demo_only else {}
     house_keys = None
@@ -254,7 +261,7 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
     @app.get("/api/session")
     def session(request: Request):
         u = request.state.user
-        return {"user": {"email": u["email"], "plan": u["plan"], "free_scan_used": store.free_scans_used(u["id"]) > 0,
+        return {"user": {"email": u["email"], "plan": u["plan"], "free_scan_used": store.free_scans_used(u["id"]) > 0 and not is_tester(u),
                          "email_verified": u["email_verified"]} if u else None,
                 "verification_required": verification, "password_reset": verification,
                 "techniques": [{"id": c.id, "name": c.technique, "summary": c.title, "owasp": list(c.owasp),
@@ -489,7 +496,7 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
                     raise HTTPException(400, str(exc)) from None
             if body.technique not in {c.id for c in CASES}:
                 raise HTTPException(422, "Choose the attack technique for your free scan.")
-            if not demo and store.free_scans_used(u["id"]):
+            if not demo and store.free_scans_used(u["id"]) and not is_tester(u):
                 raise HTTPException(402, "You have used your free scan. See Plans to keep scanning.")
             case_ids = (body.technique,)
         if body.trials > tier["max_trials"] or body.adaptive_rounds > tier["max_adaptive_rounds"]:
@@ -497,7 +504,7 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
                                      f"and {tier['max_adaptive_rounds']} adaptive rounds.")
         if demo and store.demo_runs_since(u["id"], time.time() - DAY) >= DEMO_RUNS_PER_DAY:
             raise HTTPException(429, f"You have used today's {DEMO_RUNS_PER_DAY} demo scans.")
-        if not demo and store.runs_since(u["id"], time.time() - DAY) >= tier["checks_per_day"]:
+        if not demo and not is_tester(u) and store.runs_since(u["id"], time.time() - DAY) >= tier["checks_per_day"]:
             raise HTTPException(429, f"You have used today's {tier['checks_per_day']} checks on the {tier['label']} tier.")
         if not demo and store.site_scans_since(time.time() - DAY) >= SITE_SCANS_PER_DAY:
             raise HTTPException(429, "Arisec has reached today's limit for scans across all accounts. Please try again tomorrow.")

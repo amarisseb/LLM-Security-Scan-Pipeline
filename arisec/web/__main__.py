@@ -18,11 +18,15 @@ Free scans can run on Arisec's own provider accounts (so customers need no API k
 ARISEC_HOUSE_OPENAI_KEY, ARISEC_HOUSE_ANTHROPIC_KEY, ARISEC_HOUSE_GROQ_KEY or ARISEC_HOUSE_MISTRAL_KEY
 is set; ARISEC_HOUSE_SCANS_PER_DAY caps them across all accounts (default 50). Like the SMTP password,
 these keys are read from the environment only and removed from it once read.
+
+ARISEC_TESTER_EMAILS (comma-separated) lists the operator's own confirmed accounts that may re-run free
+scans while testing. Site-wide daily caps still apply.
 """
 import argparse
 import ipaddress
 import json
 import os
+import re
 from pathlib import Path
 
 import uvicorn
@@ -79,6 +83,9 @@ def main():
         parser.error("ARISEC_HOUSE_SCANS_PER_DAY must be a whole number.")
     if not 0 <= house_per_day <= 10000:
         parser.error("ARISEC_HOUSE_SCANS_PER_DAY must be between 0 and 10000.")
+    testers = frozenset(e.strip().lower() for e in (env("ARISEC_TESTER_EMAILS") or "").split(",") if e.strip())
+    if any(not re.fullmatch(r"[^@\s,]+@[^@\s,]+\.[^@\s,]+", e) for e in testers) or len(testers) > 20:
+        parser.error("ARISEC_TESTER_EMAILS must be up to 20 email addresses separated by commas.")
     smtp_host = env("ARISEC_SMTP_HOST")
     smtp_password = os.environ.pop("ARISEC_SMTP_PASSWORD", None)
     if smtp_host:
@@ -107,7 +114,7 @@ def main():
                          local_lab=lab, extra_origins=extra, demo_only=args.demo_only,
                          operator=args.operator, contact=args.contact_email, retention_days=args.retention_days,
                          proxy_hops=args.proxy_hops, mailer=mailer, house_keys=house_keys,
-                         house_scans_per_day=house_per_day)
+                         house_scans_per_day=house_per_day, testers=testers)
     house_keys = None
     print(f"Arisec is running at {origin}{' (demo-only preview)' if args.demo_only else ''}  (Ctrl+C to stop)", flush=True)
     if isinstance(mailer, OutboxMailer):
