@@ -385,7 +385,7 @@
     var preferred = plan === "agent" ? "agent" : plan === "report" ? "report" : "free";
     session.tiers.forEach(function (t) {
       var input = el("input"); input.type = "radio"; input.name = "tier"; input.value = t.id; input.checked = t.id === preferred;
-      var locked = t.id === "free" ? !freeLeft : (t.id === "agent" ? plan !== "agent" : plan === "free");
+      var locked = session.user.tester ? false : t.id === "free" ? !freeLeft : (t.id === "agent" ? plan !== "agent" : plan === "free");
       if (locked) input.disabled = true;
       input.addEventListener("change", sync);
       cards.appendChild(add(el("label", "option" + (locked ? " disabled" : "")), input, add(el("span", "stack"),
@@ -468,7 +468,7 @@
     function technique() { var x = view.querySelector("input[name=technique]:checked"); return x ? x.value : null; }
     function sync() {
       var t = tier();
-      [].slice.call(kind.options).forEach(function (o) { if (o.value.indexOf("house:") === 0) o.disabled = !t.single_technique; });
+      [].slice.call(kind.options).forEach(function (o) { if (o.value.indexOf("house:") === 0) o.disabled = !t.single_technique && !session.user.tester; });
       if (kind.selectedOptions[0] && kind.selectedOptions[0].disabled) kind.value = session.providers[0] || "demo";
       var isHouse = kind.value.indexOf("house:") === 0, provider = !isHouse && kind.value !== "local_lab" && kind.value !== "demo";
       demoNote.hidden = kind.value !== "demo"; houseNote.hidden = !isHouse;

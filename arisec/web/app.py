@@ -261,7 +261,7 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
     @app.get("/api/session")
     def session(request: Request):
         u = request.state.user
-        return {"user": {"email": u["email"], "plan": u["plan"], "free_scan_used": store.free_scans_used(u["id"]) > 0 and not is_tester(u),
+        return {"user": {"email": u["email"], "plan": u["plan"], "free_scan_used": store.free_scans_used(u["id"]) > 0 and not is_tester(u), "tester": is_tester(u),
                          "email_verified": u["email_verified"]} if u else None,
                 "verification_required": verification, "password_reset": verification,
                 "techniques": [{"id": c.id, "name": c.technique, "summary": c.title, "owasp": list(c.owasp),
@@ -476,12 +476,12 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         if verification and not demo and not u["email_verified"]:
             raise HTTPException(403, "Confirm your email address before scanning your own AI. "
                                      "Use the link we emailed you, or send a new one from the banner at the top.")
-        if not plans.allows(u["plan"], body.tier):
+        if not plans.allows(u["plan"], body.tier) and not is_tester(u):
             raise HTTPException(402, "The " + tier["label"] + " plan is not active on your account. See Plans.")
         case_ids = None
         house_scan = body.target.kind == "arisec"
         if house_scan:
-            if body.tier != "free":
+            if body.tier != "free" and not is_tester(u):     # testers may try every tier on Arisec's key
                 raise HTTPException(402, "Arisec covers the AI costs of free scans only. Use your own API key for Report and Agent scans.")
             if (body.target.api_key is not None or body.target.provider not in house
                     or body.target.model not in HOUSE_MODELS.get(body.target.provider, ())):

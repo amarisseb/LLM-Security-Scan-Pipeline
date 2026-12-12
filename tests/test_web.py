@@ -143,7 +143,7 @@ class AccountTests(WebCase):
             self.assertIn(flag, cookie)
         self.assertNotIn("Secure", cookie)
         self.assertEqual(self.client.get("/api/session").json()["user"],
-                         {"email": "owner@example.test", "plan": "free", "free_scan_used": False,
+                         {"email": "owner@example.test", "plan": "free", "free_scan_used": False, "tester": False,
                           "email_verified": False})
 
     def test_passwords_and_tokens_are_not_stored_in_clear(self):
@@ -1097,6 +1097,22 @@ class HouseKeyTests(unittest.TestCase):
             self.assertFalse(self.client.get("/api/session").json()["user"]["free_scan_used"])
         r, _ = self.run_house()                       # Arisec's daily cap still protects the bill
         self.assertEqual(r.status_code, 429)
+
+    def test_tester_can_try_report_scans_on_arisecs_key_but_others_cannot(self):
+        self.make(testers=frozenset({"h@example.test"}))
+        self.assertTrue(self.client.get("/api/session").json()["user"]["tester"])
+        r, used = self.run_house(tier="report", technique=None, trials=1)
+        self.assertEqual(r.status_code, 202, r.text)
+        self.assertEqual(used[0], ("openai", "gpt-4o-mini", HOUSE_KEY))
+        self.finish(r.json()["id"])
+        self.app.state.jobs.shutdown(5)
+        self.client.close()
+        self.tmp.cleanup()
+        self.make()                                     # same address, not on the list
+        self.assertFalse(self.client.get("/api/session").json()["user"]["tester"])
+        r, used = self.run_house(tier="report", technique=None, trials=1)
+        self.assertEqual(r.status_code, 402)
+        self.assertEqual(used, [])
 
     def test_other_accounts_still_get_one_free_scan(self):
         self.make(testers=frozenset({"someone-else@example.test"}))
