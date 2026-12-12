@@ -476,3 +476,53 @@ label.btn.disabled { pointer-events: none; opacity: .6; }
 .observations li { gap: 4px; padding-bottom: 14px; border-bottom: 1px solid var(--border); }
 .observations li:last-child { border-bottom: 0; padding-bottom: 0; }
 textarea.input.fix-request { font-family: inherit; font-size: 13px; line-height: 1.5; white-space: pre-wrap; resize: vertical; min-height: 220px; }
+
+/* ---------- landing, 2026 redesign: product first, bigger type, one brand colour ---------- */
+:root { --brand: #c6f052; --brand-ink: #0b0b0d; }
+.landing { font-size: 16px; }
+.container { max-width: 1240px; }
+.kicker { display: inline-flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 600; letter-spacing: .01em; color: var(--text-2); }
+.kicker::before { content: ""; width: 18px; height: 3px; border-radius: 2px; background: var(--brand); }
+.landing mark { background: none; color: inherit; text-decoration: underline; text-decoration-color: var(--brand); text-decoration-thickness: .1em; text-underline-offset: .12em; text-decoration-skip-ink: none; }
+
+.landing .hero { padding: clamp(56px, 9vh, 112px) 0 0; display: block; text-align: left; }
+.hero-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: clamp(32px, 5vw, 80px); align-items: end; }
+.hero-copy { display: flex; flex-direction: column; gap: 20px; }
+.landing .hero h1 { font-size: clamp(40px, 5.2vw, 78px); line-height: 1.02; letter-spacing: -.05em; font-weight: 700; max-width: none; }
+.hero-side { display: flex; flex-direction: column; gap: 22px; padding-bottom: 6px; }
+.landing .hero p.sub { font-size: 18px; line-height: 1.6; max-width: 34em; }
+.hero-note { font-size: 13.5px; color: var(--text-3); }
+.hero-preview { position: relative; margin-top: clamp(48px, 7vh, 80px); }
+.hero-preview .preview-body { max-height: 640px; overflow: hidden; }
+.hero-preview::after { content: ""; position: absolute; left: 1px; right: 1px; bottom: 1px; height: 180px; border-radius: 0 0 13px 13px; pointer-events: none;
+  background: linear-gradient(to bottom, transparent, var(--bg) 80%); }
+.preview-more { position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 2; }
+@media (max-width: 900px) { .hero-grid { grid-template-columns: 1fr; align-items: start; } .hero-preview .preview-body { max-height: 520px; } }
+
+.landing .chapter, .landing .chapter-wide, .landing .section { padding-top: clamp(88px, 12vh, 144px); }
+.landing .chapter-copy { gap: 18px; }
+.landing .chapter-copy h2, .landing .section-head h2 { font-size: clamp(30px, 3.6vw, 48px); line-height: 1.06; letter-spacing: -.04em; font-weight: 700; }
+.landing .chapter-copy p, .landing .section-head p { font-size: 17px; line-height: 1.7; }
+.landing .section-head { max-width: 720px; gap: 14px; }
+
+.landing .how-steps { counter-reset: step; border: 0; background: none; box-shadow: none; border-radius: 0; }
+.landing .how-steps li { counter-increment: step; grid-template-columns: 64px minmax(0, 1fr); padding: 26px 0; border-top: 1px solid var(--border); }
+.landing .how-steps li + li { border-top: 1px solid var(--border); }
+.landing .how-steps li::before { content: counter(step, decimal-leading-zero); font: 700 28px/1 var(--font-display); letter-spacing: -.03em; color: var(--text-3); }
+.landing .how-steps h3 { font-size: 18px; letter-spacing: -.01em; margin-bottom: 6px; }
+.landing .how-steps p { font-size: 15.5px; line-height: 1.65; }
+
+.spec { margin: 0; border-top: 1px solid var(--border); }
+.spec > div { display: grid; grid-template-columns: minmax(180px, 260px) minmax(0, 1fr) 120px; gap: 24px; padding: 22px 0; border-bottom: 1px solid var(--border); align-items: baseline; }
+.spec dt { font: 650 18px/1.3 var(--font-display); letter-spacing: -.015em; }
+.spec dd { margin: 0; color: var(--text-2); line-height: 1.65; }
+.spec dd.count { color: var(--text-3); font-size: 13.5px; text-align: right; font-variant-numeric: tabular-nums; }
+@media (max-width: 760px) { .spec > div { grid-template-columns: 1fr; gap: 6px; } .spec dd.count { text-align: left; } }
+
+.landing .cta-band { background: var(--brand); color: var(--brand-ink); padding: clamp(36px, 5vw, 64px); border-radius: 20px; }
+.landing .cta-band h2 { font-size: clamp(28px, 3.4vw, 44px); letter-spacing: -.04em; line-height: 1.05; max-width: 16em; }
+.landing .cta-band p { opacity: .75; font-size: 17px; }
+.landing .cta-band .btn { background: var(--brand-ink); color: #fff; }
+.landing .cta-band .btn.secondary { background: transparent; color: var(--brand-ink); border-color: rgba(11, 11, 13, .3); }
+.landing .faq summary { font-size: 17px; padding: 18px 0; }
+.landing .faq details p { font-size: 16px; }

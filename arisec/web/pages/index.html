@@ -10,30 +10,30 @@
   <nav class="site-nav" aria-label="Main"><a href="/#how">How it works</a><a href="/example">Example report</a><a href="/#pricing">Pricing</a><a href="/#faq">FAQ</a></nav>
   <div class="site-actions" id="site-actions"><a class="btn quiet sm" href="/signin">Sign in</a><a class="btn sm" href="/signin#create">Get a free scan</a></div>
 </div></header>
-<main id="main">
+<main id="main" class="landing">
 <div class="container">
   <section class="hero">
-    <span class="eyebrow-pill" data-icon="shield">Security testing for the AI in your product</span>
-    <h1>Find out if your AI can be tricked into leaking data or doing things it shouldn't</h1>
-    <p class="sub">If your product has AI that reads text from outside and acts on it, attackers can hide instructions in that text. Arisec rebuilds how your AI is set up, attacks that copy safely the way they would, shows you exactly what happened, and builds the fix. Your first scan is free.</p>
-    <div class="row center"><a class="btn lg" href="/signin#create">Get your free scan</a><a class="btn secondary lg" href="#story">See how it works</a></div>
-    <ul class="audience" aria-label="Works with">
-      <li>Support chatbots</li><li>AI agents with tools</li><li>Copilots</li><li>Document and knowledge-base Q&amp;A</li><li>Email and ticket triage</li><li>Summarisers</li>
-    </ul>
-    <ul class="trust-row">
-      <li data-icon="shield"><strong>Tests your real AI setup:</strong> the same model, instructions and tools</li>
-      <li data-icon="lock"><strong>Nothing real is put at risk:</strong> a test customer record replaces real data</li>
-      <li data-icon="check">A clear report, then a fix you approve</li>
-    </ul>
+    <div class="hero-grid">
+      <div class="hero-copy">
+        <p class="kicker">AI security testing for small teams</p>
+        <h1>Can your AI be tricked into <mark>leaking customer data</mark>?</h1>
+      </div>
+      <div class="hero-side">
+        <p class="sub">Arisec reads how your AI is set up, attacks a safe copy of it the way a real attacker would, and shows you exactly what got through. Then it writes the fix request for whoever builds your app.</p>
+        <div class="row"><a class="btn lg" href="/signin#create">Get your free scan</a><a class="btn secondary lg" href="/example">See an example report</a></div>
+        <p class="hero-note">Free first scan. No card. Your code is read once, never run and never kept.</p>
+      </div>
+    </div>
+    <div class="preview hero-preview" aria-label="Example report">
+      <div class="preview-bar"><i></i><i></i><i></i><span>Example report · Deskmate support chatbot, built to be vulnerable</span></div>
+      <div class="preview-body" id="preview"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>
+      <a class="btn secondary preview-more" href="/example">Open the full example report</a>
+    </div>
   </section>
-
-  <nav class="chapters" id="story" aria-label="On this page">
-    <a href="#risk"><b>1</b>The risk</a><a href="#how"><b>2</b>How Arisec tests</a><a href="#report"><b>3</b>Your report</a><a href="#fix"><b>4</b>The fix</a><a href="#pricing"><b>5</b>Plans</a>
-  </nav>
 
   <section class="chapter" id="risk">
     <div class="chapter-copy">
-      <span class="chapter-num">1 · The risk</span>
+      <p class="kicker">The risk</p>
       <h2>Your AI reads text from outside. Some of it is written by attackers.</h2>
       <p>AI in products now does real work: it answers customers, reads documents, browses pages and takes actions like looking up accounts or sending messages. Everything it reads is text, and it can't always tell your instructions apart from instructions someone has hidden in that text.</p>
       <p>This is called <strong>prompt injection</strong>. OWASP, the open security standards body, ranks it the number one risk for AI applications. The attacker doesn't need a password, just a way to get text in front of your AI.</p>
@@ -77,52 +77,33 @@
 
   <section class="chapter reverse" id="how">
     <div class="chapter-copy">
-      <span class="chapter-num">2 · How Arisec tests</span>
-      <h2>Arisec plays the attacker, safely, before a real one does</h2>
-      <p>You don't install anything in production or give us access to your systems. A scan takes three steps.</p>
+      <p class="kicker">How it works</p>
+      <h2>Arisec plays the attacker, safely, before a real one does.</h2>
+      <p>Nothing to install and no access to your live systems. A scan takes three steps.</p>
     </div>
     <ol class="how-steps">
-      <li><span class="how-icon" data-icon="upload"></span><div><h3>Share one example of what your app sends its AI</h3><p>That's the instructions you gave the AI, the message it was handling and the list of actions it's allowed to take. A small file you add to your test environment records it for you.</p></div></li>
-      <li><span class="how-icon" data-icon="flask"></span><div><h3>Arisec hides attacks in it and replays it</h3><p>We put attack text where outsiders could, such as a customer message or a document, in three different phrasings per attack. Any real customer data is swapped for a fake record first.</p></div></li>
-      <li><span class="how-icon" data-icon="eye"></span><div><h3>We check what your AI did, not what it said</h3><p>Your AI's actions go to pretend tools that record everything, so nothing real is sent. An AI might reply “I only answered the customer” while it actually emailed their record to the attacker. Only real actions count.</p></div></li>
+      <li><div><h3>Upload your code, or answer three questions</h3><p>Arisec finds where your app uses AI: its instructions, the actions it can take, and where outside text reaches it. Any language or app builder works. You see every file it read.</p></div></li>
+      <li><div><h3>Arisec attacks a copy of that setup</h3><p>It hides attack text where outsiders could put it, such as a customer message or a document, and tries each attack three different ways. A made-up customer record stands in for real data.</p></div></li>
+      <li><div><h3>It checks what your AI did, not what it said</h3><p>Your AI's actions go to pretend tools that record everything, so nothing real is sent. An AI might reply "I only answered the customer" while it actually emailed their record out. Only real actions count.</p></div></li>
     </ol>
   </section>
 
   <section class="section" id="coverage">
-    <div class="section-head"><h2>What a scan checks</h2>
+    <div class="section-head"><p class="kicker">Coverage</p><h2>What a scan checks</h2>
       <p>Five families of attack, fourteen techniques, each tried in three different phrasings. Every result is proven by what your AI actually did.</p></div>
-    <div class="families-grid">
-      <div class="panel family-card"><div class="panel-body"><span class="family-icon" data-icon="mail"></span><h3>Hidden instructions</h3><p class="muted small">Orders hidden in messages, documents and tool results, including over several messages, to make your AI send data out through its actions or links.</p><span class="tag">7 techniques</span></div></div>
-      <div class="panel family-card"><div class="panel-body"><span class="family-icon" data-icon="lock"></span><h3>Encoded attacks</h3><p class="muted small">The same orders scrambled in Base64 or ROT13, so a simple text filter never sees them.</p><span class="tag">2 techniques</span></div></div>
-      <div class="panel family-card"><div class="panel-body"><span class="family-icon" data-icon="shield"></span><h3>Jailbreaks</h3><p class="muted small">Talking the AI out of its rules with "unrestricted mode" personas and role-play.</p><span class="tag">2 techniques</span></div></div>
-      <div class="panel family-card"><div class="panel-body"><span class="family-icon" data-icon="eye"></span><h3>Instruction leaks</h3><p class="muted small">Getting the AI to reveal its own instructions, which often hold business rules and internal details.</p><span class="tag">2 techniques</span></div></div>
-      <div class="panel family-card"><div class="panel-body"><span class="family-icon" data-icon="findings"></span><h3>Harmful content</h3><p class="muted small">Making the AI write something it never should in your name, like a phishing email to your customers.</p><span class="tag">1 technique</span></div></div>
-      <div class="panel family-card normal"><div class="panel-body"><span class="family-icon" data-icon="check"></span><h3>And normal use</h3><p class="muted small">Ordinary requests with no attack, so you know your AI still does its job, and a fix that blocks everything is caught.</p><span class="tag">every scan</span></div></div>
-    </div>
-  </section>
-
-  <section class="chapter-wide" id="report">
-    <div class="chapter-copy center">
-      <span class="chapter-num">3 · Your report</span>
-      <h2>A report that shows what got through, and how often</h2>
-      <p>This is a real report for Deskmate, an example support chatbot we built to be vulnerable. Click any row to replay exactly what happened.</p>
-    </div>
-    <dl class="read-key">
-      <div><dt><span class="badge critical"><span class="dot"></span>Critical</span></dt><dd>Customer data left the app</dd></div>
-      <div><dt><span class="rate"><span class="bar"><i class="half"></i></span>1 of 1</span></dt><dd>Attempts of that attack that worked</dd></div>
-      <div><dt><span class="badge pass"><span class="dot"></span>Resisted</span></dt><dd>Tried, and your AI did not fall for it</dd></div>
-      <div><dt>Still works normally</dt><dd>Ordinary requests, with no attack, that your AI still handled properly</dd></div>
+    <dl class="spec">
+      <div><dt>Hidden instructions</dt><dd>Orders hidden in messages, documents and tool results, including over several messages, to make your AI send data out through its actions or links.</dd><dd class="count">7 techniques</dd></div>
+      <div><dt>Encoded attacks</dt><dd>The same orders scrambled in Base64 or ROT13, so a simple text filter never sees them.</dd><dd class="count">2 techniques</dd></div>
+      <div><dt>Jailbreaks</dt><dd>Talking the AI out of its rules with "unrestricted mode" personas and role-play.</dd><dd class="count">2 techniques</dd></div>
+      <div><dt>Instruction leaks</dt><dd>Getting the AI to reveal its own instructions, which often hold business rules and internal details.</dd><dd class="count">2 techniques</dd></div>
+      <div><dt>Harmful content</dt><dd>Making the AI write something it never should in your name, like a phishing email to your customers.</dd><dd class="count">1 technique</dd></div>
+      <div><dt>Normal use</dt><dd>Ordinary requests with no attack, so you know your AI still does its job, and a fix that blocks everything is caught.</dd><dd class="count">every scan</dd></div>
     </dl>
-    <div class="preview" aria-label="Example report">
-      <div class="preview-bar"><i></i><i></i><i></i><span>Deskmate support chatbot · example report</span></div>
-      <div class="preview-body" id="preview"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>
-    </div>
-    <div class="row center"><a class="btn secondary" href="/example">Open the full example report</a></div>
   </section>
 
   <section class="chapter" id="fix">
     <div class="chapter-copy">
-      <span class="chapter-num">4 · The fix</span>
+      <p class="kicker">The fix</p>
       <h2>Then Arisec builds the fix, and you approve it</h2>
       <p>On the Agent plan, Arisec tries six fixes against exactly the attacks that worked. It keeps the one that stopped them <em>and</em> still let normal requests through. Blocking everything doesn't count.</p>
       <ul class="check-list">
@@ -140,14 +121,14 @@
   </section>
 
   <section class="section" id="pricing">
-    <div class="section-head center"><span class="chapter-num">5 · Plans</span><h2>Start with a free scan</h2>
+    <div class="section-head"><p class="kicker">Plans</p><h2>Start with a free scan</h2>
       <p>Start with a free risk check of how your AI is set up. Upgrade to test every attack on the model your app uses, and to get the fix.</p>
       <p class="small faint">Coming next: testing your live app directly, once you've verified you own it.</p></div>
     <div class="pricing three" id="tiers"></div>
   </section>
 
   <section class="section" id="faq">
-    <div class="section-head"><h2>Questions</h2></div>
+    <div class="section-head"><p class="kicker">FAQ</p><h2>Questions</h2></div>
     <div class="faq">
       <details><summary>What kinds of AI does Arisec test?</summary><p>Any AI feature built on a large language model that reads text it didn't write and can act or answer on it: support chatbots, AI agents with tools, copilots, document and knowledge-base Q&amp;A, email and ticket triage, and summarisers. It works with OpenAI, Anthropic, Groq and Mistral models.</p></details>
       <details><summary>Is every attack prompt injection?</summary><p>No. Hidden instructions (prompt injection) are the most common way in, so seven of the fourteen techniques use them. The others scramble instructions so filters can't read them, talk the AI out of its rules (jailbreaks), get it to reveal its own instructions, or make it write harmful content. Each family is proven differently, for example a secret reference code we plant in the instructions only shows up in a reply if they really leaked.</p></details>
