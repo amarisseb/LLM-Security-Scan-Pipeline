@@ -951,6 +951,14 @@ class SmtpMailerTests(unittest.TestCase):
         self.assertIn("at connect", logged.output[0])
         self.assertFalse(any("smtp-secret-value" in o or "a@example.test" in o for o in logged.output))
 
+    def test_emails_sign_as_arisec_and_link_the_privacy_notice(self):
+        from arisec.web.mail import confirmation_email, reset_email
+        for make in (confirmation_email, reset_email):
+            with self.subTest(make=make.__name__):
+                _, text = make("https://arisec.example/signin#verify=t", "Private Person", "hi@arisec.example")
+                self.assertNotIn("Private Person", text)
+                self.assertIn("https://arisec.example/privacy", text)
+
     def test_bad_settings_are_refused(self):
         from arisec.web.mail import SmtpMailer
         for kwargs in ({"host": "", "port": 587, "sender": "a@b.c"}, {"host": "h", "port": 0, "sender": "a@b.c"},

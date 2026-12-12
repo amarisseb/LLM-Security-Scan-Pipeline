@@ -100,8 +100,14 @@ class OutboxMailer:
         (self.folder / name).write_bytes(bytes(_message(self.sender, self.sender_name, to, subject, text)))
 
 
+def _signature(link: str) -> str:
+    """Sign as Arisec. Who runs it (the operator's legal identity) is in the privacy notice, linked here."""
+    base = link.split("/signin", 1)[0]
+    return f"Arisec\nWho runs Arisec and how your data is handled: {base}/privacy"
+
+
 def confirmation_email(link: str, operator: str | None, contact: str | None) -> tuple[str, str]:
-    signature = f"Arisec{f' ({operator})' if operator else ''}"
+    signature = _signature(link)
     text = (
         "Hello,\n\n"
         "An Arisec account was just created with this email address. To confirm it is yours and\n"
@@ -116,7 +122,7 @@ def confirmation_email(link: str, operator: str | None, contact: str | None) -> 
 
 
 def reset_email(link: str, operator: str | None, contact: str | None) -> tuple[str, str]:
-    signature = f"Arisec{f' ({operator})' if operator else ''}"
+    signature = _signature(link)
     text = (
         "Hello,\n\n"
         "Someone asked to reset the password for the Arisec account that uses this email address.\n"
