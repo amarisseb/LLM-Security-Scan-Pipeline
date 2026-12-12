@@ -91,10 +91,10 @@
       view.appendChild(head("Overview", "Exposure across the AI features you have checked."));
       if (!o.checks) {
         var steps = el("ol", "check-list");
-        [["upload", "Capture one request your app sends to its model, in staging"], ["flask", "Run a check: fourteen attack techniques against the untrusted parts"],
-         ["shield", "Read verified findings, then let the fix agent close them"]].forEach(function (s) { steps.appendChild(add(el("li"), icon(s[0]), s[1])); });
+        [["upload", "Upload your app's code, or answer three quick questions"], ["flask", "Arisec rebuilds how your AI is set up and attacks that copy safely"],
+         ["shield", "Read what happened, then copy a fix request for whoever builds your app"]].forEach(function (s) { steps.appendChild(add(el("li"), icon(s[0]), s[1])); });
         view.appendChild(empty("shield", session.user.plan === "free" && !session.user.free_scan_used ? "Run your free scan" : "Run your first scan",
-          "Arisec hides an attack in a request your app sends to its AI, then shows you exactly what the AI did with it.",
+          "See whether an AI set up like yours can be tricked into leaking data or misusing its tools, and how to fix it.",
           add(el("div", "stack"), steps, add(el("div", "row"), U.link("Start a scan", "#/new", "btn", "plus"), U.link("Try it with our example app", "#/new?example", "btn secondary")))));
         return;
       }

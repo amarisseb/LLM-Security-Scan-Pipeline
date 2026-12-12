@@ -246,7 +246,7 @@ textarea.input { height: 180px; padding: 10px; font: 12.5px/1.55 var(--mono); re
 .crumbs a { text-decoration: none; color: var(--text-2); } .crumbs a:hover { color: var(--text); }
 .crumbs b { color: var(--text); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .crumbs .icon { width: 14px; height: 14px; color: var(--text-3); }
-.page { padding: 28px; display: flex; flex-direction: column; gap: 24px; max-width: 1240px; width: 100%; }
+.page { padding: 28px clamp(28px, 3vw, 56px); display: flex; flex-direction: column; gap: 24px; max-width: 1440px; width: 100%; margin-inline: auto; }
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .page-head .stack { gap: 6px; }
 .menu-btn { display: none; }
