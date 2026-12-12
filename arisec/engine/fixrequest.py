@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import re
 
+from .describe import DESCRIBED_MODEL
 from .fixes import FIXES
 
 # What each kind of finding means, in the app owner's voice and without the example app's wording.
@@ -94,7 +95,10 @@ def _change(fix_id: str, tools: list[dict]) -> str:
 
 def build(result: dict, vulnerabilities: dict, *, title: str = "", scanned_at: str = "") -> dict:
     """Return {"text", "fixes", "findings", "observations"}; text is None when there is nothing to fix."""
-    tools = result.get("inventory", {}).get("tools", [])
+    inv = result.get("inventory", {})
+    # A rebuilt setup (from code or the three questions) uses Arisec's stand-in tool names, which aren't the
+    # customer's; describe the tool instead of naming one that doesn't exist in their code.
+    tools = [] if inv.get("model") == DESCRIBED_MODEL else inv.get("tools", [])
     findings = vulnerabilities.get("findings", [])
     observations = (result.get("code_review") or {}).get("observations", [])
     if not findings and not observations:

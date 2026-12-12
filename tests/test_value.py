@@ -125,7 +125,8 @@ class AssessmentTests(unittest.TestCase):
     def test_the_fix_request_names_the_tool_and_asks_for_a_cap_in_code(self):
         text = fixrequest.build(self.result, report.vulnerabilities(self.result))["text"]
         self.assertIn("refund or discount far bigger than the order allowed", text)
-        self.assertIn("`issue_refund`", text)
+        self.assertNotIn("`issue_refund`", text)       # a stand-in name, not one in the customer's code
+        self.assertIn("the tool that gives refunds or discounts", text)
         self.assertIn("fixed maximum", text)
 
 
