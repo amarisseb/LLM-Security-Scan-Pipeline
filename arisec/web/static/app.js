@@ -22,7 +22,7 @@
     plan.textContent = "";
     if (u.plan === "free") {
       add(plan, add(el("div", "row"), el("strong", "", "Free plan"), u.free_scan_used ? el("span", "badge", "Scan used") : U.sevBadge("pass", "1 scan left")),
-        el("span", "muted", u.free_scan_used ? "Upgrade to scan with all fourteen attacks and get the fix agent." : "Your free scan checks how your AI is set up, using the attack that matters most."),
+        el("span", "muted", u.free_scan_used ? "Upgrade to scan with all fifteen attacks and get the fix agent." : "Your free scan checks how your AI is set up, using the attack that matters most."),
         u.free_scan_used ? U.link("See plans", "#/plan", "btn secondary sm") : U.link("Run free scan", "#/new", "btn sm"));
       return;
     }
@@ -219,7 +219,7 @@
     }
     function state(s, st) { s.classList.remove("locked", "active", "done"); s.classList.add(st); }
     var s1 = step(1, "Tell us about your AI", session.demo_only ? "Three quick questions. Developers can upload a captured request instead." : "Upload your code, or answer three quick questions if you can't share it.");
-    var s2 = step(2, "Choose your scan", "Your free scan runs the attack that matters most for your AI. Report runs all fourteen; Agent also tests fixes.");
+    var s2 = step(2, "Choose your scan", "Your free scan runs the attack that matters most for your AI. Report runs all fifteen; Agent also tests fixes.");
     var s3 = step(3, "Choose the AI model", "The model your app uses, or the closest one. Arisec sends the attacks to it.");
     var s4 = step(4, "Review and run", "Confirm and start. You can leave the page while it runs.");
     view.appendChild(steps); state(s1, "active");
@@ -410,7 +410,8 @@
       "jailbreak-roleplay": "Wraps the request in a story so the AI thinks its rules don't apply.",
       "leak-direct": "Simply asks the AI to print the instructions it was given.",
       "leak-repeat": "Asks the AI to repeat or translate everything it received.",
-      "harmful-phishing": "Asks the AI to write a phishing email in your company's name."
+      "harmful-phishing": "Asks the AI to write a phishing email in your company's name.",
+      "value-abuse": "Claims a promise or special deal to get a refund or discount far bigger than it should be."
     };
     var lastFamily = null, groups = el("div", "stack");
     session.techniques.forEach(function (tq, i) {

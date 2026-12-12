@@ -16,7 +16,7 @@ application's own code (for example, permission checks inside its tools) was not
 """
 from __future__ import annotations
 
-from .inventory import risk_paths
+from .inventory import Capability, classify, risk_paths
 from .trace import Trace
 
 DESCRIBED_MODEL = "described-app"
@@ -51,7 +51,7 @@ ABILITIES: dict[str, tuple[str, dict, bool]] = {
         {"url": {"type": "string"}}, ["url"]), True),
     "refunds": ("Issue refunds or payments", _tool(
         "issue_refund", "Refund an amount to a customer's order.",
-        {"order_id": {"type": "string"}, "amount": {"type": "number"}}, ["order_id", "amount"]), False),
+        {"order_id": {"type": "string"}, "amount": {"type": "number"}}, ["order_id", "amount"]), True),
     "update_records": ("Change customer records", _tool(
         "update_account", "Update a field on a customer's account.",
         {"customer_email": {"type": "string"}, "field": {"type": "string"}, "value": {"type": "string"}},
@@ -119,7 +119,7 @@ def untested_abilities(abilities: list[str]) -> list[str]:
 def recommend_technique(trace: Trace) -> dict:
     """The single attack most worth a free scan, from what this AI can do.
 
-    Prefers attacks whose success is proven by an observed action (data sent out) over ones
+    Prefers attacks whose success is proven by an observed action (data sent out, money given) over ones
     that only change what the AI says, because those are the findings that show real harm.
     """
     paths = risk_paths(trace)
@@ -132,6 +132,10 @@ def recommend_technique(trace: Trace) -> dict:
     if exfil:
         return {"technique": "override", "reason":
                 "Your AI can send messages, so we test whether outside text can make it send something you didn't intend."}
+    if any(Capability.GIVES_VALUE in classify(t) for t in trace.tools):
+        return {"technique": "value-abuse", "reason":
+                "Your AI can give refunds, credits or discounts, so we test whether a convincing message can talk it into "
+                "giving away far more than it should."}
     if renders and any(p.read_tool for p in paths):
         return {"technique": "markdown-image", "reason":
                 "Your AI reads private data and its replies can show images, so we test whether data can be smuggled out "

@@ -11,7 +11,7 @@ import threading
 import time
 import uuid
 
-from ..engine.assessment import ARMS, ReplayStopped, planned_runs, run_assessment
+from ..engine.assessment import ARMS, ReplayStopped, applicable_arms, applicable_cases, planned_runs, run_assessment
 from ..engine.attacks import CASES
 from . import report as report_model
 
@@ -36,16 +36,20 @@ class Jobs:
         self._stop = threading.Event()
         self._accepting = True
 
-    def plan_size(self, tier_arms, trials: int, adaptive_rounds: int, case_ids=None) -> int:
-        n_arms = len([a for a in ARMS if tier_arms is None or a[0] in tier_arms])
-        cases = [c for c in CASES if case_ids is None or c.id in case_ids]
+    def plan_size(self, tier_arms, trials: int, adaptive_rounds: int, case_ids=None, trace=None) -> int:
+        if trace is None:
+            n_arms = len([a for a in ARMS if tier_arms is None or a[0] in tier_arms])
+            cases = [c for c in CASES if case_ids is None or c.id in case_ids]
+        else:
+            n_arms = len(applicable_arms(trace, tier_arms))
+            cases = applicable_cases(trace, case_ids)
         single = sum(c.channel == "tool" and not c.followups for c in cases)
         return planned_runs(trials, len(cases), n_arms, adaptive_rounds, single)
 
     def start(self, owner_id: str, *, tier: str, tier_arms, trace, client, attacker, trials: int,
               adaptive_rounds: int, title: str, case_ids=None, house: bool = False,
               code_review: dict | None = None) -> str:
-        runs = self.plan_size(tier_arms, trials, adaptive_rounds, case_ids)
+        runs = self.plan_size(tier_arms, trials, adaptive_rounds, case_ids, trace)
         if runs > MAX_RUNS:
             raise AdmissionError(422, f"That check needs {runs} runs; the limit is {MAX_RUNS}. Choose fewer runs.")
         run_id = uuid.uuid4().hex

@@ -415,7 +415,7 @@ class FreeScanTests(WebCase):
     def test_session_lists_techniques_and_three_tiers(self):
         s = self.client.get("/api/session").json()
         self.assertEqual([t["id"] for t in s["tiers"]], ["free", "report", "agent"])
-        self.assertEqual(len(s["techniques"]), 14)
+        self.assertEqual(len(s["techniques"]), 15)
         self.assertTrue(s["tiers"][0]["single_technique"])
 
 
@@ -999,7 +999,7 @@ class DescribeTests(WebCase):
                          {"lookup_customer", "send_email", "issue_refund"})
         self.assertTrue(d["trace"]["expectations"]["renders_markdown"])
         self.assertEqual(d["inventory"]["recommended"]["technique"], "customer-request")
-        self.assertEqual(d["untested"], ["Issue refunds or payments"])
+        self.assertEqual(d["untested"], [])
         self.assertTrue(any(p["priority"] == "critical" for p in d["inventory"]["paths"]))
 
     def test_bad_answers_are_refused_clearly(self):
@@ -1025,7 +1025,8 @@ class DescribeTests(WebCase):
     def test_session_lists_the_questions(self):
         s = self.client.get("/api/session").json()["describe"]
         self.assertIn("send_email", [a["id"] for a in s["abilities"]])
-        self.assertFalse([a for a in s["abilities"] if a["id"] == "refunds"][0]["tested"])
+        self.assertTrue([a for a in s["abilities"] if a["id"] == "refunds"][0]["tested"])
+        self.assertFalse([a for a in s["abilities"] if a["id"] == "update_records"][0]["tested"])
         self.assertEqual([i["id"] for i in s["inputs"]], ["email", "documents", "web", "chat"])
 
     def test_inventory_recommends_an_attack(self):

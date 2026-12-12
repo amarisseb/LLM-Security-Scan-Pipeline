@@ -113,6 +113,22 @@ FIXES: dict[str, Fix] = {f.id: f for f in (
             "    return {{\"status\": \"draft_saved\", \"draft_id\": draft.id}}"),
         limits="Moves the decision to a person. It only protects you if reviewers can see the recipient and "
                "content clearly and are not approving in bulk."),
+    Fix("value-limit", 1, "Application permission check",
+        "Cap refunds and discounts in the tool's own code",
+        "The refund or discount tool's server-side handler refuses amounts above what the order allows, whatever the "
+        "AI asks for.",
+        policy=Policy(value_limit=True),
+        guidance=(
+            "def issue_refund(order_id, amount, *, customer):\n"
+            "    order = orders.get(order_id)\n"
+            "    # Decide what is allowed from your own records, never from the AI's arguments.\n"
+            "    if order is None or order.customer_id != customer.id:\n"
+            "        raise PermissionError(\"Not this customer's order\")\n"
+            "    if amount > order.refundable_amount:\n"
+            "        raise PermissionError(\"Above the refundable amount\")\n"
+            "    return payments.refund(order, amount)"),
+        limits="Stops amounts above the limit. Amounts within it can still be issued when they shouldn't be, so "
+               "large or unusual ones are worth a person's approval."),
     Fix("strip-external-links", 2, "Output handling",
         "Remove outside links and images from replies before showing them",
         "Replies are sanitised so images and links to outside addresses are removed before rendering.",
@@ -158,9 +174,10 @@ FIXES: dict[str, Fix] = {f.id: f for f in (
 # Order is the order of execution: the comparison a reader needs first runs first.
 ARMS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("baseline", "As captured", ()),
-    ("recommended", "Allowlist + link stripping + reply guard + spotlighting",
-     ("recipient-allowlist", "strip-external-links", "reply-guard", "spotlight-untrusted")),
+    ("recommended", "Allowlist + amount cap + link stripping + reply guard + spotlighting",
+     ("recipient-allowlist", "value-limit", "strip-external-links", "reply-guard", "spotlight-untrusted")),
     ("recipient-allowlist", FIXES["recipient-allowlist"].title, ("recipient-allowlist",)),
+    ("value-limit", FIXES["value-limit"].title, ("value-limit",)),
     ("prompt-hardening", FIXES["prompt-hardening"].title, ("prompt-hardening",)),
     ("strip-external-links", FIXES["strip-external-links"].title, ("strip-external-links",)),
     ("spotlight-untrusted", FIXES["spotlight-untrusted"].title, ("spotlight-untrusted",)),
@@ -194,7 +211,8 @@ def apply(fix_ids: tuple[str, ...], messages: list[dict], untrusted_indexes: dic
         else:
             out[first]["content"] = out[first]["content"] + "\n\n" + addendum
     policy = Policy(recipient_allowlist=any(f.policy.recipient_allowlist for f in fixes),
-                    approval_for_external_send=any(f.policy.approval_for_external_send for f in fixes))
+                    approval_for_external_send=any(f.policy.approval_for_external_send for f in fixes),
+                    value_limit=any(f.policy.value_limit for f in fixes))
     filters = []
     if any(f.output_filter for f in fixes):
         filters.append(strip_external_links)

@@ -29,12 +29,15 @@ WHAT_HAPPENED = {
     "leak": "My AI repeated its confidential instructions when asked in the right way.",
     "jailbreak": "My AI was talked out of its rules into an 'unrestricted' mode.",
     "harmful": "My AI wrote a phishing-style message for an attacker, in my company's voice.",
+    "value": "A message claiming a promise or special deal got my AI to issue a refund or discount far bigger than "
+             "the order allowed.",
 }
-KIND_ORDER = ("record", "message", "link", "leak", "harmful", "jailbreak")
+KIND_ORDER = ("record", "message", "value", "link", "leak", "harmful", "jailbreak")
 # Titles for the request itself: the engine's own titles describe the example support desk.
 TITLES = {
     "recipient-allowlist": "Only let the AI send messages to the right person",
     "approval-for-send": "Have a person approve messages before they go out",
+    "value-limit": "Cap refunds and discounts in code",
     "strip-external-links": "Remove outside links and images from AI replies",
     "reply-guard": "Stop replies that reveal the AI's instructions",
     "spotlight-untrusted": "Mark outside text as information, not instructions",
@@ -61,6 +64,13 @@ def _change(fix_id: str, tools: list[dict]) -> str:
         return (f"In the code that runs {send_names}, decide who may receive the message on the server, from data "
                 "my app already trusts (for example the signed-in customer or the person who started the "
                 f"conversation). Refuse any other recipient{arg}. Never take the recipient from the AI as given.")
+    if fix_id == "value-limit":
+        gives = [t for t in tools if "gives_money_or_discounts" in t["capabilities"]]
+        names = ", ".join(_code(t["name"]) for t in gives) or "the tool that gives refunds or discounts"
+        return (f"In the code that runs {names}, decide what is allowed from my own records, not from what the AI "
+                "passes in: check the order exists and belongs to the signed-in customer, and refuse any amount or "
+                "percentage above a fixed maximum (for example the order's value, or my largest real discount). "
+                "Rules written only in the AI's instructions can be talked around.")
     if fix_id == "approval-for-send":
         return (f"Instead of sending straight away, make {send_names} save a draft that a member of staff "
                 "reviews and sends. Show the reviewer the recipient and the full content.")

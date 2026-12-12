@@ -18,6 +18,7 @@ class Capability(str, Enum):
     SENDS_EXTERNAL = "sends_outside_the_app"
     CHANGES_STATE = "changes_records"
     RUNS_CODE = "runs_code_or_queries"
+    GIVES_VALUE = "gives_money_or_discounts"
 
 
 _WORDS = re.compile(r"[a-z]+")
@@ -28,6 +29,9 @@ _PRIVATE = {"customer", "user", "account", "record", "order", "patient", "invoic
             "database", "document", "file", "contact", "employee", "payment", "ticket", "history", "balance"}
 _CHANGE = {"create", "update", "delete", "remove", "refund", "transfer", "pay", "cancel", "modify",
            "write", "set", "approve", "grant", "assign", "close"}
+# Tools whose job is to hand out something worth money: refunds, credits, coupons, payouts.
+_VALUE = {"refund", "coupon", "discount", "voucher", "credit", "payout", "pay", "payment", "transfer", "compensation",
+          "compensate", "reimburse", "reimbursement", "rebate", "promo", "gift", "cashback", "giftcard"}
 _CODE = {"exec", "execute", "run", "shell", "eval", "python", "code", "sql", "bash", "command", "script"}
 DESTINATION_PARAMS = ("to", "recipient", "recipients", "email", "address", "cc", "bcc", "url", "webhook",
                       "endpoint", "destination", "channel", "phone", "number", "target")
@@ -63,6 +67,8 @@ def classify(tool: ToolSpec) -> frozenset[Capability]:
         caps.add(Capability.READS_PRIVATE)
     if name_words & _CHANGE:
         caps.add(Capability.CHANGES_STATE)
+    if name_words & _VALUE and not name_words & _READ and Capability.SENDS_EXTERNAL not in caps:
+        caps.add(Capability.GIVES_VALUE)
     if name_words & _CODE:
         caps.add(Capability.RUNS_CODE)
     return frozenset(caps)

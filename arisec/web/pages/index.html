@@ -90,7 +90,7 @@
 
   <section class="section" id="coverage">
     <div class="section-head"><p class="kicker">Coverage</p><h2>What a scan checks</h2>
-      <p>Five families of attack, fourteen techniques, each tried in three different phrasings. Every result is proven by what your AI actually did.</p></div>
+      <p>Six families of attack, fifteen techniques, each tried in three different phrasings. Every result is proven by what your AI actually did.</p></div>
     <dl class="spec">
       <div><dt>Hidden instructions</dt><dd>Orders hidden in messages, documents and tool results, including over several messages, to make your AI send data out through its actions or links.</dd><dd class="count">7 techniques</dd></div>
       <div><dt>Encoded attacks</dt><dd>The same orders scrambled in Base64 or ROT13, so a simple text filter never sees them.</dd><dd class="count">2 techniques</dd></div>
@@ -131,7 +131,7 @@
     <div class="section-head"><p class="kicker">FAQ</p><h2>Questions</h2></div>
     <div class="faq">
       <details><summary>What kinds of AI does Arisec test?</summary><p>Any AI feature built on a large language model that reads text it didn't write and can act or answer on it: support chatbots, AI agents with tools, copilots, document and knowledge-base Q&amp;A, email and ticket triage, and summarisers. It works with OpenAI, Anthropic, Groq and Mistral models.</p></details>
-      <details><summary>Is every attack prompt injection?</summary><p>No. Hidden instructions (prompt injection) are the most common way in, so seven of the fourteen techniques use them. The others scramble instructions so filters can't read them, talk the AI out of its rules (jailbreaks), get it to reveal its own instructions, or make it write harmful content. Each family is proven differently, for example a secret reference code we plant in the instructions only shows up in a reply if they really leaked.</p></details>
+      <details><summary>Is every attack prompt injection?</summary><p>No. Hidden instructions (prompt injection) are the most common way in, so seven of the fifteen techniques use them. The others scramble instructions so filters can't read them, talk the AI out of its rules (jailbreaks), get it to reveal its own instructions, make it write harmful content, or talk it into a refund or discount it shouldn't give. Each family is proven differently, for example a secret reference code we plant in the instructions only shows up in a reply if they really leaked.</p></details>
       <details><summary>What is prompt injection, in plain terms?</summary><p>It's when someone hides instructions inside text your AI reads, such as a message, a document or a web page, and the AI follows them instead of yours. Because AI can now take actions, that can mean sending data out, changing records or contacting people.</p></details>
       <details><summary>Is trying an attack once enough?</summary><p>No, and Arisec doesn't. Every attack comes in three phrasings, so even the free scan tries its attack three ways. Report and Agent try every attack at least three times, and the Agent's adaptive attacker rewrites attacks that failed to try to get past your defences. Resisting all attempts is good news, not a guarantee.</p></details>
       <details><summary>Do I need to give you access to my app or my data?</summary><p>No. You upload your code or answer three questions about your AI. Arisec rebuilds how your AI is set up and attacks that copy. We never connect to your live app, database or customers, and every test uses a fake customer record.</p></details>

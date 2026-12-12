@@ -41,7 +41,7 @@ TIERS = {
         "single_technique": False,
         "regression_suite": False,
         "includes": [
-            "All fourteen attack techniques, across five families",
+            "All fifteen attack techniques, across six families",
             "Runs on the AI model your app actually uses, with your own API key",
             "Every vulnerability found, ranked by how serious it is",
             "Each attack tried at least three ways, and how often it worked",
