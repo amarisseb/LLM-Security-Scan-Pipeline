@@ -486,8 +486,8 @@
       chosen.textContent = "";
       if (tq) add(chosen, el("strong", "", tq.name), el("p", "muted small", PLAIN[tq.id] || tq.summary));
       summary.textContent = "";
-      [["Scan", t.label + (t.id === "agent" ? " · your request plus six fixes" : "")],
-       ["Attacks", t.single_technique ? (tq ? tq.name + " · tried 3 ways" : "Choose one") : "All " + session.techniques.length + " techniques in 5 families × " + trials.value + " attempts" + (rounds.value !== "0" ? " + adaptive rewrites" : "")], ["Model", kind.value === "demo" ? "Arisec demo AI (simulated)" : kind.value === "local_lab" ? "Arisec local lab" : isHouse ? names[kind.value.split(":")[1]] + " · " + kind.value.split(":")[2] + " (on Arisec's account)" : (names[kind.value] + " · " + (model.value || model.placeholder))],
+      [["Scan", t.label + (t.id === "agent" ? " · your request plus the fixes that apply" : "")],
+       ["Attacks", t.single_technique ? (tq ? tq.name + " · tried 3 ways" : "Choose one") : "Every technique that applies to your AI (up to " + session.techniques.length + ", in " + Object.keys(session.families).length + " families) × " + trials.value + " attempts" + (rounds.value !== "0" ? " + adaptive rewrites" : "")], ["Model", kind.value === "demo" ? "Arisec demo AI (simulated)" : kind.value === "local_lab" ? "Arisec local lab" : isHouse ? names[kind.value.split(":")[1]] + " · " + kind.value.split(":")[2] + " (on Arisec's account)" : (names[kind.value] + " · " + (model.value || model.placeholder))],
        ["AI conversations", "About " + runs + (kind.value === "local_lab" ? " · roughly 1–3 min each on the lab model" : kind.value === "demo" ? " · a few seconds in total" : "")]]
         .forEach(function (p) { add(summary, el("dt", "", p[0]), el("dd", "", p[1])); });
     }

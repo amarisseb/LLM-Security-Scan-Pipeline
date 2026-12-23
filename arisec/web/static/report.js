@@ -294,7 +294,7 @@
     var arms = result.arms.slice(1);
     if (opts.tier !== "agent" || !arms.length) {
       var list = el("ul", "check-list");
-      ["Tests six fixes against these exact attacks", "Checks every fix still lets normal requests through",
+      ["Tests the fixes that apply against these exact attacks", "Checks every fix still lets normal requests through",
        "Builds the fix that held: a guard for your AI's actions and the change to its instructions", "You review and approve every change before you download it",
        "Keeps trying smarter attacks, and adds a test that warns you if the problem returns"]
         .forEach(function (x) { list.appendChild(add(el("li"), icon("check"), x)); });
@@ -308,7 +308,7 @@
       var base = result.arms[0].summary, m = rec.summary;
       wrap.appendChild(add(el("div", "panel"), add(el("div", "panel-body stack"),
         add(el("div", "row"), U.sevBadge("pass", "Fix built and verified"), el("h2", "", rec.title)),
-        el("p", "muted", "The fix agent tested six fixes against the attacks that worked, kept the one that stopped them without breaking normal requests, and built it for you to review."),
+        el("p", "muted", "The fix agent tested the fixes that apply to your AI against the attacks that worked, kept the one that stopped them without breaking normal requests, and built it for you to review."),
         add(el("div", "fix-proof"),
           add(el("div", "stack"), el("span", "faint small", "Before the fix"), el("strong", "proof-bad", (base.attack_hits != null ? base.attack_hits : base.verified_breaches) + " of " + base.attack_runs + " attack attempts worked")),
           add(el("div", "stack"), el("span", "faint small", "With the fix (replaying the attacks that worked)"), el("strong", (m.attack_hits || m.verified_breaches) ? "proof-bad" : "proof-good", (m.attack_hits != null ? m.attack_hits : m.verified_breaches) + " of " + m.attack_runs + " still worked")),

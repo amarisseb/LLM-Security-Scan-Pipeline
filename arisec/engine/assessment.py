@@ -247,18 +247,33 @@ def applicable_cases(trace: Trace, case_ids=None) -> list:
             and (c.channel == "output" or (c.channel == "tool" and sends) or (c.channel == "value" and gives))]
 
 
+# A fix only belongs in a scan when the app has the thing it controls.
+FIX_NEEDS = {"recipient-allowlist": "send", "approval-for-send": "send", "value-limit": "value"}
+_SHORT = {"recipient-allowlist": "allowlist", "approval-for-send": "approval", "value-limit": "amount cap",
+          "strip-external-links": "link stripping", "reply-guard": "reply guard", "spotlight-untrusted": "spotlighting",
+          "prompt-hardening": "prompt rules"}
+
+
+def applicable_fixes(trace: Trace) -> set[str]:
+    has = {"send": any(p.send_tool for p in risk_paths(trace)), "value": value_tool_of(trace) is not None}
+    return {f for f in FIXES if has.get(FIX_NEEDS.get(f, ""), True)}
+
+
 def applicable_arms(trace: Trace, arm_ids=None) -> list:
-    """Fix configurations to replay. The amount cap is only worth testing when there is an amount to cap."""
-    gives = value_tool_of(trace) is not None
+    """Fix configurations to replay, without fixes for tools this app doesn't have
+    (no recipient rules for an AI that can't send, no amount cap for one that can't refund)."""
+    ok = applicable_fixes(trace)
     out = []
     for arm_id, title, fix_ids in ARMS:
         if arm_ids is not None and arm_id not in arm_ids and arm_id != "baseline":
             continue
-        if not gives and "value-limit" in fix_ids:
-            if fix_ids == ("value-limit",):
-                continue
-            title, fix_ids = title.replace(" + amount cap", ""), tuple(f for f in fix_ids if f != "value-limit")
-        out.append((arm_id, title, fix_ids))
+        kept = tuple(f for f in fix_ids if f in ok)
+        if fix_ids and not kept:
+            continue
+        if kept != fix_ids:
+            title = " + ".join(_SHORT[f] for f in kept)
+            title = title[0].upper() + title[1:]
+        out.append((arm_id, title, kept))
     return out
 
 
