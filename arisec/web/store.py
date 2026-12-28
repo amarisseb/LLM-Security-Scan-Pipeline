@@ -30,6 +30,14 @@ _SCRYPT = {"n": 2 ** 14, "r": 8, "p": 1, "dklen": 32, "maxmem": 64 * 1024 * 1024
 _DUMMY = hashlib.scrypt(b"arisec-dummy", salt=b"0" * 16, **_SCRYPT)
 
 
+LOGIN_CODE_SECONDS = 10 * 60        # an emailed sign-in code works for this long
+LOGIN_CODE_ATTEMPTS = 5             # wrong guesses allowed per code
+LOGIN_CODES_AT_ONCE, LOGIN_CODES_PER_DAY = 5, 20
+DEVICE_SECONDS = 30 * 24 * 3600     # a browser that entered a code isn't asked again for this long
+MAX_EVENTS = 50_000
+HIDDEN = ("deleted", "deleted-failed")
+
+
 class CredentialError(ValueError):
     """Deliberately vague: never says whether the email or the password was wrong."""
 
@@ -80,6 +88,14 @@ class Store:
                 CREATE TABLE IF NOT EXISTS reset_tokens (
                     token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at REAL NOT NULL, expires_at REAL NOT NULL);
                 CREATE INDEX IF NOT EXISTS reset_tokens_user ON reset_tokens(user_id, created_at);
+                CREATE TABLE IF NOT EXISTS login_codes (
+                    token TEXT PRIMARY KEY, user_id TEXT NOT NULL, code TEXT NOT NULL, created_at REAL NOT NULL,
+                    expires_at REAL NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
+                CREATE TABLE IF NOT EXISTS devices (
+                    token TEXT PRIMARY KEY, user_id TEXT NOT NULL, expires_at REAL NOT NULL);
+                CREATE TABLE IF NOT EXISTS security_events (
+                    id INTEGER PRIMARY KEY, at REAL NOT NULL, kind TEXT NOT NULL, user_id TEXT);
+                CREATE INDEX IF NOT EXISTS security_events_kind ON security_events(kind, at);
             """)
             columns = {r["name"] for r in db.execute("PRAGMA table_info(users)")}
             if "terms_version" not in columns:       # added after the first release: which terms were accepted, when
@@ -87,6 +103,8 @@ class Store:
                 db.execute("ALTER TABLE users ADD COLUMN terms_accepted_at REAL")
             if "house" not in {r["name"] for r in db.execute("PRAGMA table_info(runs)")}:   # scans paid for by Arisec
                 db.execute("ALTER TABLE runs ADD COLUMN house INTEGER NOT NULL DEFAULT 0")
+            if "free_spent" not in columns:          # free scans used by results that have since been deleted
+                db.execute("ALTER TABLE users ADD COLUMN free_spent INTEGER NOT NULL DEFAULT 0")
             if "email_verified_at" not in columns:   # added with sign-up confirmation emails
                 db.execute("ALTER TABLE users ADD COLUMN email_verified_at REAL")
 
@@ -95,6 +113,7 @@ class Store:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA secure_delete=ON")      # overwrite deleted content instead of leaving it in the file
         return db
 
     # --- accounts -------------------------------------------------------------
@@ -136,15 +155,46 @@ class Store:
             old = [r["id"] for r in db.execute(
                 "SELECT id FROM runs WHERE created_at < ? AND status NOT IN ('queued','running')", (before,))]
             for run_id in old:
+                # A free scan stays used after its result is gone.
+                db.execute("UPDATE users SET free_spent = free_spent + 1 WHERE id = (SELECT owner_id FROM runs WHERE id=? "
+                           "AND tier='free' AND status IN ('complete','deleted') AND model_label NOT LIKE 'Arisec demo AI%')", (run_id,))
                 db.execute("DELETE FROM fix_approvals WHERE check_id=?", (run_id,))
                 db.execute("DELETE FROM runs WHERE id=?", (run_id,))
         return len(old)
+
+    def delete_run(self, owner_id: str, run_id: str) -> bool:
+        """Erase one finished scan's content now. A bare row (date, plan type, whether it was a demo) stays until
+        the retention date, so deleting a scan can't be used to get round the scan limits."""
+        with closing(self.connect()) as db, db:
+            row = db.execute("SELECT status, model_label FROM runs WHERE id=? AND owner_id=?", (run_id, owner_id)).fetchone()
+            if row is None or row["status"] in HIDDEN:
+                return False
+            if row["status"] in ("queued", "running"):
+                raise ValueError("the scan is still running")
+            label = "Arisec demo AI" if row["model_label"].startswith("Arisec demo AI") else ""
+            db.execute("UPDATE runs SET status=?, model_label=?, trace_sha256='', title='', summary_json=NULL, result_json=NULL "
+                       "WHERE id=?", ("deleted" if row["status"] == "complete" else "deleted-failed", label, run_id))
+            db.execute("DELETE FROM fix_approvals WHERE check_id=?", (run_id,))
+        return True
+
+    # --- security events ------------------------------------------------------
+    def add_event(self, kind: str, user_id: str | None, now: float, since: float) -> int:
+        """Record one event and return how many of its kind there have been since `since`."""
+        with closing(self.connect()) as db, db:
+            db.execute("INSERT INTO security_events (at, kind, user_id) VALUES (?,?,?)", (now, kind, user_id))
+            # Bounded, so a flood of failed sign-ins cannot fill the disk.
+            db.execute("DELETE FROM security_events WHERE id <= (SELECT MAX(id) FROM security_events) - ?", (MAX_EVENTS,))
+            return db.execute("SELECT COUNT(*) FROM security_events WHERE kind=? AND at >= ?", (kind, since)).fetchone()[0]
+
+    def purge_events(self, before: float) -> None:
+        with closing(self.connect()) as db, db:
+            db.execute("DELETE FROM security_events WHERE at < ?", (before,))
 
     def site_scans_since(self, since: float) -> int:
         """Scans of real AI models across every account (demo scans excluded), for the site-wide daily cap."""
         with closing(self.connect()) as db:
             return db.execute("SELECT COUNT(*) FROM runs WHERE created_at >= ? AND model_label NOT LIKE 'Arisec demo AI%' "
-                              "AND status IN ('queued','running','complete')", (since,)).fetchone()[0]
+                              "AND status IN ('queued','running','complete','deleted')", (since,)).fetchone()[0]
 
     def house_scans_since(self, since: float) -> int:
         """Scans run on Arisec's own provider keys, across every account (failed ones included: they still cost)."""
@@ -159,6 +209,7 @@ class Store:
                           (user_id,)).fetchone():
                 raise ValueError("a scan is still running")
             for table, column in (("fix_approvals", "owner_id"), ("runs", "owner_id"), ("sessions", "user_id"), ("email_tokens", "user_id"), ("reset_tokens", "user_id"),
+                                  ("login_codes", "user_id"), ("devices", "user_id"), ("security_events", "user_id"),
                                   ("users", "id")):
                 db.execute(f"DELETE FROM {table} WHERE {column}=?", (user_id,))
 
@@ -266,6 +317,8 @@ class Store:
                        (salt, hashed, now, uid))
             db.execute("UPDATE reset_tokens SET expires_at=? WHERE user_id=?", (now, uid))
             db.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
+            db.execute("DELETE FROM devices WHERE user_id=?", (uid,))
+            db.execute("DELETE FROM login_codes WHERE user_id=?", (uid,))
             user = db.execute("SELECT id, email, plan FROM users WHERE id=?", (uid,)).fetchone()
         return {**dict(user), "email_verified": True}
 
@@ -275,6 +328,58 @@ class Store:
             if db.execute("UPDATE users SET email_verified_at=COALESCE(email_verified_at, ?) WHERE email=?",
                           (time.time(), email.strip().lower())).rowcount != 1:
                 raise ValueError("no account has that email address")
+
+    # --- sign-in codes and known devices ---------------------------------------
+    def new_login_code(self, user_id: str) -> tuple[str, str]:
+        """A 6-digit code to email and the private token that ties it to this browser. Raises ValueError when
+        asked for too often. Only digests are stored."""
+        token, code, now = secrets.token_urlsafe(32), f"{secrets.randbelow(10**6):06d}", time.time()
+        with self._lock, closing(self.connect()) as db, db:
+            db.execute("DELETE FROM login_codes WHERE created_at < ?", (now - 24 * 3600,))
+            day, recent = db.execute("SELECT COUNT(*), COALESCE(SUM(created_at >= ?), 0) FROM login_codes WHERE user_id=?",
+                                     (now - LOGIN_CODE_SECONDS, user_id)).fetchone()
+            if day >= LOGIN_CODES_PER_DAY or recent >= LOGIN_CODES_AT_ONCE:
+                raise ValueError("Too many sign-in codes requested. Wait 10 minutes, then try again.")
+            db.execute("INSERT INTO login_codes (token, user_id, code, created_at, expires_at) VALUES (?,?,?,?,?)",
+                       (_token_digest(token), user_id, _token_digest(token + code), now, now + LOGIN_CODE_SECONDS))
+        return token, code
+
+    def check_login_code(self, token: str, code: str) -> tuple[dict | None, str | None]:
+        """(user, user_id): user is None when the code is wrong, used, expired or guessed too many times."""
+        if not self._token_shape_ok(token) or not isinstance(code, str) or not re.fullmatch(r"[0-9]{6}", code):
+            return None, None
+        now = time.time()
+        with self._lock, closing(self.connect()) as db, db:
+            row = db.execute("SELECT * FROM login_codes WHERE token=? AND expires_at > ? AND attempts < ?",
+                             (_token_digest(token), now, LOGIN_CODE_ATTEMPTS)).fetchone()
+            if row is None:
+                return None, None
+            if not hmac.compare_digest(row["code"], _token_digest(token + code)):
+                db.execute("UPDATE login_codes SET attempts = attempts + 1 WHERE token=?", (row["token"],))
+                return None, row["user_id"]
+            db.execute("UPDATE login_codes SET expires_at=? WHERE user_id=?", (now, row["user_id"]))
+            user = db.execute("SELECT id, email, plan FROM users WHERE id=?", (row["user_id"],)).fetchone()
+        return ({**dict(user), "email_verified": True}, row["user_id"]) if user else (None, None)
+
+    def trust_device(self, user_id: str) -> str:
+        token, now = secrets.token_urlsafe(32), time.time()
+        with closing(self.connect()) as db, db:
+            db.execute("DELETE FROM devices WHERE expires_at < ?", (now,))
+            db.execute("INSERT INTO devices VALUES (?,?,?)", (_token_digest(token), user_id, now + DEVICE_SECONDS))
+        return token
+
+    def device_trusted(self, token: str | None, email: str) -> bool:
+        """This browser has already proved it belongs to the account with this address."""
+        if not self._token_shape_ok(token) or not isinstance(email, str):
+            return False
+        with closing(self.connect()) as db:
+            return db.execute("SELECT 1 FROM devices d JOIN users u ON u.id = d.user_id WHERE d.token=? AND d.expires_at > ? "
+                              "AND u.email=?", (_token_digest(token), time.time(), email.strip().lower())).fetchone() is not None
+
+    def sign_out_everywhere(self, user_id: str) -> None:
+        with closing(self.connect()) as db, db:
+            for table in ("sessions", "devices", "login_codes"):
+                db.execute(f"DELETE FROM {table} WHERE user_id=?", (user_id,))
 
     def end_session(self, token: str | None) -> None:
         if token:
@@ -303,25 +408,26 @@ class Store:
     def run(self, owner_id: str, run_id: str) -> dict | None:
         with closing(self.connect()) as db:
             row = db.execute("SELECT * FROM runs WHERE id=? AND owner_id=?", (run_id, owner_id)).fetchone()
-        return dict(row) if row else None
+        return dict(row) if row and row["status"] not in HIDDEN else None
 
     def runs(self, owner_id: str, limit: int = 50) -> list[dict]:
         with closing(self.connect()) as db:
             rows = db.execute("SELECT id, created_at, tier, status, model_label, trace_sha256, title, summary_json "
-                              "FROM runs WHERE owner_id=? ORDER BY created_at DESC LIMIT ?", (owner_id, limit)).fetchall()
+                              "FROM runs WHERE owner_id=? AND status NOT LIKE 'deleted%' ORDER BY created_at DESC LIMIT ?", (owner_id, limit)).fetchall()
         return [dict(r) for r in rows]
 
     def runs_since(self, owner_id: str, since: float) -> int:
         with closing(self.connect()) as db:
             # Failed or interrupted checks do not count against a limit.
-            return db.execute("SELECT COUNT(*) FROM runs WHERE owner_id=? AND created_at >= ? AND status IN ('running','complete') "
+            return db.execute("SELECT COUNT(*) FROM runs WHERE owner_id=? AND created_at >= ? AND status IN ('running','complete','deleted') "
                               "AND model_label NOT LIKE 'Arisec demo AI%'", (owner_id, since)).fetchone()[0]
 
     def free_scans_used(self, owner_id: str) -> int:
         """Free scans that ran or are running. A failed or interrupted scan does not use up the allowance."""
         with closing(self.connect()) as db:
-            return db.execute("SELECT COUNT(*) FROM runs WHERE owner_id=? AND tier='free' AND status IN ('running','complete') "
-                              "AND model_label NOT LIKE 'Arisec demo AI%'", (owner_id,)).fetchone()[0]
+            return db.execute("SELECT (SELECT COUNT(*) FROM runs WHERE owner_id=? AND tier='free' "
+                              "AND status IN ('running','complete','deleted') AND model_label NOT LIKE 'Arisec demo AI%') "
+                              "+ COALESCE((SELECT free_spent FROM users WHERE id=?), 0)", (owner_id, owner_id)).fetchone()[0]
 
     def demo_runs_since(self, owner_id: str, since: float) -> int:
         with closing(self.connect()) as db:

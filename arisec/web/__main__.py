@@ -19,18 +19,22 @@ ARISEC_HOUSE_OPENAI_KEY, ARISEC_HOUSE_ANTHROPIC_KEY, ARISEC_HOUSE_GROQ_KEY or AR
 is set; ARISEC_HOUSE_SCANS_PER_DAY caps them across all accounts (default 50). Like the SMTP password,
 these keys are read from the environment only and removed from it once read.
 
+ARISEC_ALERT_EMAIL is where security alerts go; without it they go to the contact address.
+
 ARISEC_TESTER_EMAILS (comma-separated) lists the operator's own confirmed accounts that may re-run free
 scans while testing. Site-wide daily caps still apply.
 """
 import argparse
 import ipaddress
 import json
+import logging
 import os
 import re
 from pathlib import Path
 
 import uvicorn
 
+from ..engine.codescan_worker import hide_from_other_processes
 from .app import create_app
 from .mail import OutboxMailer, SmtpMailer
 
@@ -51,8 +55,8 @@ def main():
                         help="who runs this site, named in the privacy notice")
     parser.add_argument("--contact-email", default=env("ARISEC_CONTACT_EMAIL"),
                         help="where people send privacy and deletion requests")
-    parser.add_argument("--retention-days", type=int, default=int(env("ARISEC_RETENTION_DAYS") or 90),
-                        help="delete finished scans this many days after they were created (default 90)")
+    parser.add_argument("--retention-days", type=int, default=int(env("ARISEC_RETENTION_DAYS") or 30),
+                        help="delete finished scans this many days after they were created (default 30)")
     parser.add_argument("--proxy-hops", type=int, default=int(env("ARISEC_PROXY_HOPS") or 0),
                         help="how many trusted proxies sit in front (1 on Fly.io), so rate limits see each visitor")
     parser.add_argument("--replay-lab", metavar="URL", help="a local lab model, e.g. http://127.0.0.1:8089/v1")
@@ -86,6 +90,13 @@ def main():
     testers = frozenset(e.strip().lower() for e in (env("ARISEC_TESTER_EMAILS") or "").split(",") if e.strip())
     if any(not re.fullmatch(r"[^@\s,]+@[^@\s,]+\.[^@\s,]+", e) for e in testers) or len(testers) > 20:
         parser.error("ARISEC_TESTER_EMAILS must be up to 20 email addresses separated by commas.")
+    alert_email = env("ARISEC_ALERT_EMAIL")
+    if alert_email and not re.fullmatch(r"[^@\s,]+@[^@\s,]+\.[^@\s,]+", alert_email):
+        parser.error("ARISEC_ALERT_EMAIL must be one email address.")
+    # Uploaded code is read by a child process of the same user: it must not be able to look in here for keys.
+    hide_from_other_processes()
+    logging.basicConfig(level=logging.WARNING, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    logging.getLogger("arisec").setLevel(logging.INFO)
     smtp_host = env("ARISEC_SMTP_HOST")
     smtp_password = os.environ.pop("ARISEC_SMTP_PASSWORD", None)
     if smtp_host:
@@ -114,7 +125,7 @@ def main():
                          local_lab=lab, extra_origins=extra, demo_only=args.demo_only,
                          operator=args.operator, contact=args.contact_email, retention_days=args.retention_days,
                          proxy_hops=args.proxy_hops, mailer=mailer, house_keys=house_keys,
-                         house_scans_per_day=house_per_day, testers=testers)
+                         house_scans_per_day=house_per_day, testers=testers, alert_email=alert_email)
     house_keys = None
     print(f"Arisec is running at {origin}{' (demo-only preview)' if args.demo_only else ''}  (Ctrl+C to stop)", flush=True)
     if isinstance(mailer, OutboxMailer):

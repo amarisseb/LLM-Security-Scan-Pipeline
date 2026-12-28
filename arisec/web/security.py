@@ -15,16 +15,21 @@ from __future__ import annotations
 
 import ipaddress
 
+import re
 import threading
 import time
+from collections import OrderedDict
 from http.cookies import SimpleCookie
 
+from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse
 
 COOKIE = "arisec_session"
+DEVICE_COOKIE = "arisec_device"       # marks a browser that has already entered an emailed sign-in code
 MAX_BODY_BYTES = 300 * 1024
 # Paths that take a file upload, and their own (larger) limit. Everything else keeps MAX_BODY_BYTES.
 UPLOAD_LIMITS = {"/api/code/scan": 10 * 1024 * 1024}
+FIX_CHECK_PATH = re.compile(r"/api/checks/[0-9a-f]{32}/check-fix")      # also takes a code upload
 CSP = ("default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; "
        "connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 
@@ -47,6 +52,35 @@ class RateLimiter:
                 count, end = 0, now + self.window
             self._hits[key] = (count + 1, end)
             return count < self.limit
+
+
+class FailureLimiter:
+    """Wrong passwords per account, whatever address they come from. In memory; the oldest entry goes first when full."""
+    def __init__(self, limit: int = 10, window: float = 900.0, max_keys: int = 20000):
+        self.limit, self.window, self.max_keys = limit, window, max_keys
+        self._fails: OrderedDict[str, tuple[int, float]] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def blocked(self, key: str) -> bool:
+        with self._lock:
+            count, end = self._fails.get(key, (0, 0.0))
+            return count >= self.limit and end > time.monotonic()
+
+    def fail(self, key: str) -> bool:
+        """Count one failure. True when this one reaches the limit."""
+        now = time.monotonic()
+        with self._lock:
+            count, end = self._fails.pop(key, (0, 0.0))
+            if end <= now:
+                count, end = 0, now + self.window
+            self._fails[key] = (count + 1, end)
+            while len(self._fails) > self.max_keys:
+                self._fails.popitem(last=False)
+            return count + 1 == self.limit
+
+    def clear(self, key: str) -> None:
+        with self._lock:
+            self._fails.pop(key, None)
 
 
 def client_key(scope, proxy_hops: int = 0) -> str:
@@ -135,12 +169,14 @@ class SecurityMiddleware:
                                 "headers": [(b"location", target), (b"content-length", b"0")]})
             await secured_send({"type": "http.response.body", "body": b""})
             return
-        if path in ("/api/auth/login", "/api/auth/signup", "/api/auth/verify", "/api/auth/verify/resend",
+        if path in ("/api/auth/login", "/api/auth/code", "/api/account/sign-out-everywhere", "/api/auth/signup", "/api/auth/verify", "/api/auth/verify/resend",
                     "/api/auth/reset/request", "/api/auth/reset",
                     "/api/account/delete") and not self.auth.allow(peer):
             await reject(429, "Too many sign-in attempts. Wait a minute and try again.")
             return
         limit = UPLOAD_LIMITS.get(path, MAX_BODY_BYTES) if method == "POST" else MAX_BODY_BYTES
+        if method == "POST" and FIX_CHECK_PATH.fullmatch(path):
+            limit = UPLOAD_LIMITS["/api/code/scan"]
         length = headers.get(b"content-length")
         if length is not None and (not length.isdigit() or int(length) > limit):
             await reject(413, "That request is too large.")
@@ -165,30 +201,34 @@ class SecurityMiddleware:
                     raise _TooLarge()
             return message
 
-        token = None
+        token = device = None
         if b"cookie" in headers:
             cookie = SimpleCookie()
             try:
                 cookie.load(headers[b"cookie"].decode("latin-1"))
                 token = cookie[COOKIE].value if COOKIE in cookie else None
+                device = cookie[DEVICE_COOKIE].value if DEVICE_COOKIE in cookie else None
             except Exception:
-                token = None
+                token = device = None
         state = scope.setdefault("state", {})
         state["user"] = self.store.session_user(token)
         state["session_token"] = token
+        state["device_token"] = device
         try:
             await self.app(scope, bounded_receive, secured_send)
         except _TooLarge:
             await reject(413, "That request is too large.")
 
 
-class _TooLarge(Exception):
-    pass
+class _TooLarge(HTTPException):
+    """A normal refusal to the app inside, so an oversized upload never looks like a server fault."""
+    def __init__(self):
+        super().__init__(413, "That request is too large.")
 
 
-def session_cookie(token: str, *, secure: bool, clear: bool = False) -> str:
-    parts = [f"{COOKIE}={'' if clear else token}", "Path=/", "HttpOnly", "SameSite=Strict"]
+def session_cookie(token: str, *, secure: bool, clear: bool = False, name: str = COOKIE, days: int = 7) -> str:
+    parts = [f"{name}={'' if clear else token}", "Path=/", "HttpOnly", "SameSite=Strict"]
     if secure:
         parts.append("Secure")
-    parts.append("Max-Age=0" if clear else f"Max-Age={7 * 24 * 3600}")
+    parts.append("Max-Age=0" if clear else f"Max-Age={days * 24 * 3600}")
     return "; ".join(parts)

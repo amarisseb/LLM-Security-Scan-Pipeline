@@ -121,6 +121,33 @@ def confirmation_email(link: str, operator: str | None, contact: str | None) -> 
     return "Confirm your email for Arisec", text
 
 
+def code_email(code: str, base: str, contact: str | None) -> tuple[str, str]:
+    text = (
+        "Hello,\n\n"
+        "Someone is signing in to your Arisec account from a new browser with the right password.\n"
+        "If it's you, enter this code. It works for 10 minutes:\n\n"
+        f"    {code}\n\n"
+        "Never share this code. Arisec will never ask you for it by phone, chat or email.\n\n"
+        "If it isn't you, someone knows your password. Choose a new one now with \"Forgot your\n"
+        f"password?\" at {base}/signin, and change it anywhere else you use it."
+        + (f" Need help? Email {contact}." if contact else "") + "\n\n"
+        f"{_signature(base)}\n"
+    )
+    return "Your Arisec sign-in code", text
+
+
+def password_changed_email(base: str, contact: str | None) -> tuple[str, str]:
+    text = (
+        "Hello,\n\n"
+        "The password for your Arisec account was just changed, and every other browser was signed out.\n\n"
+        "If this was you, there's nothing to do. If it wasn't, someone may be able to read your email:\n"
+        f"secure your email account first, then reset your Arisec password at {base}/signin."
+        + (f" Need help? Email {contact}." if contact else "") + "\n\n"
+        f"{_signature(base)}\n"
+    )
+    return "Your Arisec password was changed", text
+
+
 def reset_email(link: str, operator: str | None, contact: str | None) -> tuple[str, str]:
     signature = _signature(link)
     text = (

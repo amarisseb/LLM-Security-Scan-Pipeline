@@ -233,8 +233,8 @@ class AssessmentTests(unittest.TestCase):
 
     def test_evidence_chain_recomputes(self):
         previous = "0" * 64
-        for arm in self.result["arms"]:
-            for trial in arm["trials"]:
+        for trials in [arm["trials"] for arm in self.result["arms"]] + [(self.result["unseen"] or {"trials": []})["trials"]]:
+            for trial in trials:
                 body = {k: v for k, v in trial.items() if k != "evidence_sha256"}
                 previous = hashlib.sha256((previous + json.dumps(body, sort_keys=True, ensure_ascii=False)).encode()).hexdigest()
                 self.assertEqual(previous, trial["evidence_sha256"])

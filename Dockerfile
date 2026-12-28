@@ -14,8 +14,9 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
 WORKDIR /app
-COPY requirements.txt constraints.txt ./
-RUN pip install -r requirements.txt -c constraints.txt
+COPY requirements.lock ./
+# Exact versions, and only files whose hashes match the ones PyPI published.
+RUN pip install --no-deps --require-hashes -r requirements.lock && pip check
 COPY arisec ./arisec
 # Operator commands (grant a plan, erase an account), run with `python tools/arisec_admin.py --data /data ...`
 COPY tools/arisec_admin.py ./tools/
@@ -24,6 +25,8 @@ COPY tools/arisec_admin.py ./tools/
 RUN useradd --system --uid 10001 --home-dir /nonexistent --shell /usr/sbin/nologin arisec \
     && mkdir /data && chown arisec /data
 USER arisec
+# The upload reader must work inside its own limits on Linux; stop the build if it doesn't.
+RUN python -m arisec.engine.codescan_worker --self-test
 VOLUME ["/data"]
 
 ENV ARISEC_HOST=0.0.0.0 \

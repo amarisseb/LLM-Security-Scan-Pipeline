@@ -1440,7 +1440,7 @@ class FixPackTests(WebCase):
         pack = self.client.get(f"/api/checks/{check_id}/fix-pack").json()
         self.assertIsNone(pack["approval"])
         names = [f["name"] for f in pack["files"]]
-        self.assertEqual(names, ["arisec_guard.py", "instructions.diff", "APPLY.md"])
+        self.assertEqual(names, ["arisec_guard.py", "instructions.diff", "test_arisec_fix.py", "APPLY.md"])
         self.assertEqual(self.client.get(f"/api/checks/{check_id}/fix-pack.zip").status_code, 403)
         url = f"/api/checks/{check_id}/fix-pack/approve"
         self.assertEqual(self.client.post(url, json={"sha256": pack["sha256"], "reviewed": False}, headers=H).status_code, 422)

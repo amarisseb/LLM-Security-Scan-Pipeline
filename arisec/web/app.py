@@ -30,16 +30,17 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, StrictBool, Strict
 from ..engine.adaptive import MAX_ROUNDS
 from ..engine.attacks import CASES, FAMILIES
 from ..engine.demo_model import DemoModel
-from ..engine import codescan, describe, fixrequest
+from ..engine import codescan, codescan_worker, describe, fixrequest
 from ..engine.inventory import inventory
 from ..engine.models import REPLAY_PROVIDERS, local_lab_client, provider_client
 from ..engine import fixpack
 from ..engine.regression import SuiteError, export_suite
-from ..engine.trace import TraceError, parse_trace
+from ..engine.trace import Redactor, TraceError, parse_trace
 from . import plans, report
 from .jobs import AdmissionError, Jobs
-from .mail import MailError, confirmation_email, reset_email
-from .security import RateLimiter, SecurityMiddleware, session_cookie
+from .alerts import EVENT_DAYS, SecurityLog
+from .mail import MailError, code_email, confirmation_email, password_changed_email, reset_email
+from .security import DEVICE_COOKIE, FailureLimiter, RateLimiter, SecurityMiddleware, session_cookie
 from .store import CredentialError, Store
 
 HERE = Path(__file__).resolve().parent
@@ -50,7 +51,7 @@ EXAMPLE_TRACE = HERE / "example" / "trace.json"
 DAY = 24 * 3600
 DEMO_RUNS_PER_DAY = 20
 SITE_SCANS_PER_DAY = 200        # real-model scans across every account: a burst of sign-ups cannot overload the site
-RETENTION_DAYS = 90             # finished scans are deleted this long after they were created
+RETENTION_DAYS = 30             # finished scans are deleted this long after they were created
 TERMS_VERSION = "2026-12-28"    # bump when the terms change; each account records the version it accepted
 HOUSE_SCANS_PER_DAY = 50        # free scans run on Arisec's own provider keys, across every account
 CODE_SCANS_PER_HOUR = 10        # code uploads read per account per hour
@@ -109,6 +110,12 @@ class _Verify(BaseModel):
     token: str = Field(max_length=100)
 
 
+class _Code(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    challenge: str = Field(max_length=100)
+    code: str = Field(max_length=20)
+
+
 class _Describe(BaseModel):
     model_config = ConfigDict(extra="forbid")
     instructions: str = Field(max_length=describe.MAX_INSTRUCTIONS + 2000)
@@ -146,7 +153,7 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
                extra_origins=(), demo_only: bool = False, operator: str | None = None, contact: str | None = None,
                retention_days: int = RETENTION_DAYS, proxy_hops: int = 0, mailer=None,
                house_keys: dict[str, str] | None = None, house_scans_per_day: int = HOUSE_SCANS_PER_DAY,
-               testers: frozenset[str] = frozenset()):
+               testers: frozenset[str] = frozenset(), alert_email: str | None = None):
     """demo_only: a public preview. Only the simulated demo AI runs, so the server never calls a model
     provider, never receives an API key and never stores a customer's request.
 
@@ -174,13 +181,17 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
     house_keys = None
     store = Store(Path(data_dir) / "arisec.sqlite3")
     example_digest = parse_trace(EXAMPLE_TRACE.read_bytes()).digest
-    jobs = Jobs(store)
     # Reset emails are sent off the request path, so the reply takes the same time whether or not the
     # address has an account. Two threads; each send has a 10-second timeout.
     mail_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="arisec-mail")
     # Code reading: at most two at once across the site, and a few an hour per account. The code itself is
     # never stored. Its observations are signed with a key that lives only in this process, so a scan can
     # carry them into the report without the browser being able to add or change any.
+    alert_to = alert_email or contact
+    security = SecurityLog(store, (lambda subject, text: mail_pool.submit(_deliver, alert_to, subject, text, False))
+                           if verification and alert_to else None)
+    jobs = Jobs(store, lambda run_id, owner, error: security.record("scan_failed", owner, f"error={error}"))
+    password_fails = FailureLimiter()
     code_slots = threading.BoundedSemaphore(2)
     code_limiter = RateLimiter(CODE_SCANS_PER_HOUR, window=3600)
     code_key = secrets.token_bytes(32)
@@ -197,13 +208,18 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         mail_pool.shutdown(wait=True, cancel_futures=True)
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan)
-    app.state.store, app.state.jobs, app.state.mail_pool = store, jobs, mail_pool
+    app.state.store, app.state.jobs, app.state.mail_pool, app.state.security = store, jobs, mail_pool, security
     if local_lab:
         local_lab_client(local_lab["base_url"], local_lab["model"]).close()   # exact numeric loopback only
 
     @app.exception_handler(RequestValidationError)
     async def _invalid(request, exc):
         return JSONResponse({"detail": "Check the details and try again."}, status_code=422)
+
+    @app.exception_handler(Exception)
+    async def _unexpected(request, exc):
+        security.record("server_error", detail=f"error={type(exc).__name__}")
+        return JSONResponse({"detail": "Something went wrong on our side. Try again in a few minutes."}, status_code=500)
 
     def user(request: Request) -> dict:
         u = request.state.user
@@ -224,14 +240,14 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
     for route, filename in PAGES.items():
         def page(filename=filename):
             return FileResponse(HERE / "pages" / filename, media_type="text/html")
-        app.add_api_route(route, page, methods=["GET"], include_in_schema=False)
+        app.add_api_route(route, page, methods=["GET", "HEAD"], include_in_schema=False)
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
     if not 1 <= retention_days <= 3650:
         raise ValueError("retention_days must be between 1 and 3650")
     if not 0 <= proxy_hops <= 3:
         raise ValueError("proxy_hops must be between 0 and 3")
-    legal = {name: _legal_page(f"{name}.html", operator, contact, retention_days) for name in ("privacy", "terms")}
+    legal = {name: _legal_page(f"{name}.html", operator, contact, retention_days) for name in ("privacy", "terms", "security")}
 
     @app.get("/privacy", include_in_schema=False)
     def privacy_page():
@@ -241,11 +257,16 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
     def terms_page():
         return Response(legal["terms"], media_type="text/html; charset=utf-8")
 
+    @app.get("/security", include_in_schema=False)
+    def security_page():
+        return Response(legal["security"], media_type="text/html; charset=utf-8")
+
     # RFC 9116: where to report a vulnerability in Arisec itself. Only with a configured, well-formed contact.
     if contact and re.fullmatch(r"[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+", contact):
         expires = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + 180 * 86400))
         security_txt = (f"Contact: mailto:{contact}\nExpires: {expires}\nPreferred-Languages: en\n"
-                        f"Canonical: {public_origin.rstrip('/')}/.well-known/security.txt\n")
+                        f"Canonical: {public_origin.rstrip('/')}/.well-known/security.txt\n"
+                        f"Policy: {public_origin.rstrip('/')}/security\n")
 
         @app.get("/.well-known/security.txt", include_in_schema=False)
         def security_txt_file():
@@ -259,6 +280,7 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         if now - purged["at"] >= 3600:
             purged["at"] = now
             store.purge_runs(now - retention_days * DAY)
+            store.purge_events(now - EVENT_DAYS * DAY)
 
     # --- session & accounts ---------------------------------------------------
     @app.get("/api/session")
@@ -279,9 +301,13 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
                              "shows_formatting": {"id": describe.SHOWS_FORMATTING, "label": "Its replies can show links or images"},
                              "inputs": [{"id": i, "label": v[0]} for i, v in describe.INPUTS.items()]}}
 
-    def _signed_in(u: dict, extra: dict | None = None) -> JSONResponse:
+    def _signed_in(u: dict, extra: dict | None = None, trust: bool = False) -> JSONResponse:
+        """Start a session. `trust` also remembers this browser, once it has proved it can read the account's email."""
         response = JSONResponse({"user": {"email": u["email"], "plan": u["plan"]}, **(extra or {})})
         response.headers["set-cookie"] = session_cookie(store.new_session(u["id"]), secure=secure_cookies)
+        if trust:
+            response.headers.append("set-cookie", session_cookie(store.trust_device(u["id"]), secure=secure_cookies,
+                                                                 name=DEVICE_COOKIE, days=30))
         return response
 
     @app.post("/api/auth/signup")
@@ -293,6 +319,7 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
             u = store.create_user(body.email, body.password, terms_version=TERMS_VERSION)
         except CredentialError as exc:
             raise HTTPException(400, str(exc)) from None
+        security.record("signup", u["id"])
         sent = None
         if verification:
             try:
@@ -318,11 +345,12 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         base = origin if origin in own_origins else public_origin.rstrip("/")
         return f"{base}/signin#{kind}={token}"
 
-    def _deliver(to: str, subject: str, text: str) -> None:
+    def _deliver(to: str, subject: str, text: str, report: bool = True) -> None:
         try:
             mailer.send(to, subject, text)
-        except MailError:
-            pass              # the person can ask again; nothing about the failure reaches the requester
+        except MailError:     # the person can ask again; nothing about the failure reaches the requester
+            if report:        # an alert that can't be sent must not raise another alert
+                security.record("email_failed")
 
     @app.post("/api/auth/reset/request")
     async def request_reset(request: Request):
@@ -331,6 +359,7 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         if not verification:
             raise HTTPException(404, "Password reset by email is not available here. Contact us to reset your password.")
         uid = store.user_id_for_email(body.email)
+        security.record("reset_requested", uid)
         if uid:
             try:
                 token = store.new_reset_token(uid)
@@ -352,7 +381,11 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
             raise HTTPException(400, str(exc)) from None
         except ValueError:
             raise HTTPException(400, "That reset link has expired or was already used. Ask for a new one.") from None
-        return _signed_in(u)
+        password_fails.clear(u["email"])
+        security.record("password_changed", u["id"])
+        subject, text = password_changed_email(public_origin.rstrip("/"), contact)
+        mail_pool.submit(_deliver, u["email"], subject, text)
+        return _signed_in(u, trust=True)
 
     @app.post("/api/auth/verify")
     async def verify_email(request: Request):
@@ -379,10 +412,55 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
     @app.post("/api/auth/login")
     async def login(request: Request):
         body = await parse(request, _Credentials)
+        email = body.email.strip().lower()
+        known = store.device_trusted(request.state.device_token, email)
+        # Many addresses guessing one account share one allowance. A browser the owner has already used is let
+        # through, so a stranger's guesses can't lock the owner out. The reply is the same for unknown accounts.
+        if not known and password_fails.blocked(email):
+            raise HTTPException(429, "Too many wrong passwords for this account. Wait 15 minutes, or reset your password.")
         try:
-            return _signed_in(store.authenticate(body.email, body.password))
+            u = await run_in_threadpool(store.authenticate, body.email, body.password)
         except CredentialError as exc:
+            security.record("login_failed", store.user_id_for_email(email))
+            if password_fails.fail(email):
+                security.record("login_blocked", store.user_id_for_email(email))
             raise HTTPException(401, str(exc)) from None
+        password_fails.clear(email)
+        if verification and u["email_verified"] and not known:
+            try:
+                token, code = store.new_login_code(u["id"])
+                subject, text = code_email(code, public_origin.rstrip("/"), contact)
+                await run_in_threadpool(mailer.send, u["email"], subject, text)
+            except ValueError as exc:
+                raise HTTPException(429, str(exc)) from None
+            except MailError:
+                security.record("email_failed", u["id"])
+                raise HTTPException(503, "We couldn't email your sign-in code. Try again in a few minutes.") from None
+            security.record("code_sent", u["id"])
+            return JSONResponse({"user": None, "code_required": True, "challenge": token})
+        security.record("signed_in", u["id"])
+        return _signed_in(u)
+
+    @app.post("/api/auth/code")
+    async def login_code(request: Request):
+        """Second step for a new browser: the code emailed after the right password."""
+        body = await parse(request, _Code)
+        u, uid = store.check_login_code(body.challenge, re.sub(r"[\s-]", "", body.code))
+        if u is None:
+            security.record("code_failed", uid)
+            raise HTTPException(401, "That code is wrong or has expired. Check the newest email, or sign in again for a new code.")
+        security.record("signed_in", u["id"], "new_browser=yes")
+        return _signed_in(u, trust=True)
+
+    @app.post("/api/account/sign-out-everywhere")
+    def sign_out_everywhere(request: Request):
+        u = user(request)
+        store.sign_out_everywhere(u["id"])
+        security.record("signed_out_everywhere", u["id"])
+        response = JSONResponse({"user": None})
+        response.headers["set-cookie"] = session_cookie("", secure=secure_cookies, clear=True)
+        response.headers.append("set-cookie", session_cookie("", secure=secure_cookies, clear=True, name=DEVICE_COOKIE))
+        return response
 
     @app.post("/api/account/delete")
     async def delete_account(request: Request):
@@ -398,8 +476,10 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
             store.delete_user(u["id"])
         except ValueError:
             raise HTTPException(409, "A scan is still running. Wait for it to finish, then delete your account.") from None
+        security.record("account_deleted")
         response = JSONResponse({"user": None, "deleted": True})
         response.headers["set-cookie"] = session_cookie("", secure=secure_cookies, clear=True)
+        response.headers.append("set-cookie", session_cookie("", secure=secure_cookies, clear=True, name=DEVICE_COOKIE))
         return response
 
     @app.post("/api/auth/logout")
@@ -436,6 +516,13 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
     async def scan_code(request: Request):
         """Read an uploaded ZIP of the customer's code in memory: find the AI parts, check the code around them."""
         u = user(request)
+        result = await _read_code(request, u, "scan")
+        review = {"files_read": result["files_read"], "observations": result["observations"]}
+        result["signature"] = code_signature(u["id"], review)
+        return result
+
+    async def _read_code(request: Request, u: dict, mode: str, options: dict | None = None) -> dict:
+        """Hand an uploaded ZIP to a separate process that has no keys. The upload is never written to disk."""
         if demo_only:
             raise HTTPException(403, DEMO_ONLY_DETAIL)
         if request.headers.get("content-type", "").split(";")[0].strip() not in ("application/zip", "application/x-zip-compressed", "application/octet-stream"):
@@ -446,15 +533,15 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
             raise HTTPException(429, "Arisec is reading other code right now. Try again in a minute.")
         try:
             data = await request.body()
-            result = await run_in_threadpool(lambda: codescan.scan(codescan.read_zip(data)))
+            return await run_in_threadpool(codescan_worker.read, data, mode, options)
         except codescan.CodeScanError as exc:
             raise HTTPException(400, str(exc)) from None
+        except codescan_worker.ReaderCrashed:
+            security.record("code_reader_failed", u["id"])
+            raise HTTPException(422, "We couldn't read that code. Remove large or generated files, zip it again and retry.") from None
         finally:
             data = None
             code_slots.release()
-        review = {"files_read": result["files_read"], "observations": result["observations"]}
-        result["signature"] = code_signature(u["id"], review)
-        return result
 
     @app.post("/api/checks")
     async def start_check(request: Request):
@@ -543,7 +630,7 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
             run_id = jobs.start(u["id"], tier=body.tier, tier_arms=tier["arms"], trace=trace, client=clients[0],
                                 attacker=clients[1] if len(clients) > 1 else None, trials=body.trials,
                                 adaptive_rounds=body.adaptive_rounds, case_ids=case_ids,
-                                title=body.title.strip() or trace.model, house=house_scan, code_review=code_review)
+                                title=Redactor().text(body.title.strip()) or trace.model, house=house_scan, code_review=code_review)
         except AdmissionError as exc:
             for c in clients:
                 c.close()
@@ -602,7 +689,8 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
                 case = f["id"].rsplit("-", 1)[0]
                 c = rec["summary"]["by_case"].get(case, {}) if rec else {}
                 fixed = (bool(c.get("runs")) and not c.get("verified") and not c.get("outsider_messages")
-                         and not c.get("link_leaks")) if rec else None
+                         and not c.get("link_leaks") and not c.get("content_hits")
+                         and case not in (result.get("unseen") or {}).get("cases_open", [])) if rec else None
                 findings.append({**{k: f[k] for k in ("id", "severity", "title", "technique", "successes", "runs", "owasp")},
                                  "check_id": row["id"], "check_title": row["title"], "tier": row["tier"],
                                  "created_at": row["created_at"], "fixed": fixed})
@@ -616,6 +704,42 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
     @app.get("/api/checks/{check_id}")
     def get_check(check_id: str, request: Request):
         return _public(_owned(request, check_id), True)
+
+    @app.post("/api/checks/{check_id}/delete")
+    def delete_check(check_id: str, request: Request):
+        row = _owned(request, check_id)
+        try:
+            store.delete_run(row["owner_id"], check_id)
+        except ValueError:
+            raise HTTPException(409, "This scan is still running. Wait for it to finish, then delete it.") from None
+        security.record("scan_deleted", row["owner_id"])
+        return {"deleted": True}
+
+    @app.post("/api/checks/{check_id}/check-fix")
+    async def check_fix(check_id: str, request: Request):
+        """Read the customer's updated code and say, by fixed rules, which of this scan's changes are in it."""
+        row = _owned(request, check_id)
+        u = user(request)
+        if row["status"] != "complete":
+            raise HTTPException(409, "This scan has not finished yet.")
+        result = json.loads(row["result_json"])
+        fixes = fixrequest.fix_ids(result, report.vulnerabilities(result))
+        old = (result.get("code_review") or {}).get("observations", [])
+        if not fixes and not old:
+            raise HTTPException(409, "This scan found nothing to fix, so there is nothing to check.")
+        described = result["inventory"]["model"] == describe.DESCRIBED_MODEL      # stand-in tool names
+        tools = [] if described else result["inventory"]["tools"]
+        out = await _read_code(request, u, "fixcheck", {
+            "fixes": fixes, "value_tools": [t["name"] for t in tools if "gives_money_or_discounts" in t["capabilities"]],
+            "send_tools": [t["name"] for t in tools if "sends_outside_the_app" in t["capabilities"]]})
+        for c in out["changes"]:
+            c["title"] = fixrequest.TITLES[c["id"]]
+        # Problems noticed in the code before: still there, or no longer found?
+        now = {(o["id"], o["where"].rpartition(":")[0]): o for o in out.pop("observations")}
+        out["noticed"] = [{"title": o["title"], "where": o["where"],
+                           "still_there": (o["id"], o["where"].rpartition(":")[0]) in now} for o in old
+                          if o["id"] != "secrets-in-instructions"]
+        return out
 
     def _suite(result: dict | None, name: str):
         try:

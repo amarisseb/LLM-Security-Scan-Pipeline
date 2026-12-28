@@ -94,9 +94,11 @@ People can also delete their own account from the Plan page.
    ```
 
    then move `backup.sqlite3` off the server (most hosts offer volume snapshots instead).
-   Test a restore once before relying on it.
+   Test a restore once before relying on it. **No restore has been tested yet.**
 6. **Monitor**: turn on the host's health-check alerts and add an external uptime check on the
-   home page.
+   home page. Arisec emails `ARISEC_ALERT_EMAIL` (or the contact address) when failed sign-ins, failed scans
+   or server errors pass an hourly limit; the limits are in `arisec/web/alerts.py`. Those emails need the email
+   service to be working, so keep the outside check too. For a break-in, follow [INCIDENT.md](INCIDENT.md).
 
 ## Before launch: not done yet
 
@@ -153,7 +155,7 @@ Built and tested (3 Dec 2026):
 
 - terms of use at `/terms`; sign-up requires accepting them and records the version and time;
 - the privacy notice covers uploaded requests, provider keys (memory only) and retention;
-- finished scans are deleted automatically after `ARISEC_RETENTION_DAYS` (default 90);
+- finished scans are deleted automatically after `ARISEC_RETENTION_DAYS` (default 30);
 - at most 200 real-model scans a day across the whole site, 2 running at once, 5 new accounts
   per address per hour, one free scan per account;
 - upgrade buttons email `ARISEC_CONTACT_EMAIL`; plans are granted with `arisec_admin.py grant`;

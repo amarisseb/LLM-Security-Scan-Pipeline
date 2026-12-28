@@ -26,7 +26,7 @@ SITE_HEADER = """<header class="site-header"><div class="container">
 </div></header>"""
 
 SITE_FOOTER = """<footer class="site-footer"><div class="container between">
-  <span>© Arisec · Security testing for the AI in your product · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></span>
+  <span>© Arisec · Security testing for the AI in your product · <a href="/security">Security</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></span>
   <span>Scans use fake customer data and a test mail address. Results describe the AI and request tested, not a guarantee.</span>
 </div></footer>"""
 
@@ -198,7 +198,7 @@ PLANS = SITE_HEADER + """
     <div class="grid cols-3">
       <div class="stack"><h3>How do I upgrade?</h3><p class="muted">We set up Report and Agent after a short call about your application and your permission to test it. Nothing is charged inside the app.</p></div>
       <div class="stack"><h3>Which AI models can I test?</h3><p class="muted">OpenAI, Anthropic, Groq and Mistral with your own key, or Arisec's local test model when you run Arisec yourself.</p></div>
-      <div class="stack"><h3>Do you see my customers' data?</h3><p class="muted">Capture removes keys and hides emails and card numbers. Customer records are replaced with fake ones before any attack runs.</p></div>
+      <div class="stack"><h3>Do you see my customers' data?</h3><p class="muted">Arisec removes the keys, passwords, emails and card numbers it recognises, though no tool catches every one. Customer records are replaced with fake ones before any attack runs.</p></div>
     </div>
   </section>
 </main>
@@ -214,6 +214,7 @@ SIGNIN = SITE_HEADER + """
       <label class="field" id="password-field"><span class="lbl" id="password-label">Password</span><input class="input" id="password" type="password" autocomplete="current-password" minlength="12" required><span class="hint" id="pw-hint" hidden>At least 12 characters.</span></label>
       <label class="checkbox small" id="signup-terms" hidden><input type="checkbox" id="accept-terms"><span>I agree to the <a href="/terms">terms of use</a>, including only testing AI I'm authorised to test, and I've read the <a href="/privacy">privacy notice</a>.</span></label>
       <p class="error-text" id="auth-error" role="alert"></p>
+      <label class="field" id="code-field" hidden><span class="lbl">6-digit code</span><input class="input" id="login-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="9"></label>
       <button class="btn lg" type="submit" id="auth-submit">Sign in</button>
       <button class="btn quiet sm" type="button" id="forgot" hidden>Forgot your password?</button>
     </form>
@@ -229,7 +230,7 @@ SIGNIN = SITE_HEADER + """
 PRIVACY = SITE_HEADER + """
 <main id="main" class="container">
   <section class="section prose">
-    <div class="section-head"><h1>Privacy notice</h1><p>Last updated 3 December 2026</p></div>
+    <div class="section-head"><h1>Privacy notice</h1><p>Last updated 28 December 2026</p></div>
 
     <h2>Who we are</h2>
     <p>Arisec is run by %%OPERATOR%%, who is responsible for your personal data on this site. Contact: %%CONTACT%%.</p>
@@ -238,19 +239,21 @@ PRIVACY = SITE_HEADER + """
     <ul>
       <li><strong>Your account:</strong> your email address and your password. We never store the password itself, only a one-way scrypt hash of it.</li>
       <li><strong>Your sign-in session:</strong> a random session code, stored only as a hash, which expires after 7 days or when you sign out.</li>
-      <li><strong>Your scans:</strong> the name you give each scan, the request you upload or the answers you give about your AI (its instructions, what it can do and where outside text reaches it), the results and report, and, on the Agent plan, a record of who approved which fix and when. Before anything is stored, Arisec removes API keys and hides email addresses and card numbers in the request, and replaces customer records with a fake one.</li>
-      <li><strong>Your code, if you upload it:</strong> read once in memory to find where your app uses AI, then discarded. It is never saved, run or shown to anyone else. We keep only what you choose to scan: the answers it pre-fills (after you check them) and, if you start a scan, the short list of things we noticed, which names files and line numbers and shows at most the first few characters of any key we found.</li>
+      <li><strong>Your scans:</strong> the name you give each scan, the request you upload or the answers you give about your AI (its instructions, what it can do and where outside text reaches it), the results and report, and, on the Agent plan, a record of who approved which fix and when. Before anything is stored, Arisec looks for API keys, passwords, email addresses and card numbers in the request and removes the ones it recognises, and replaces customer records with a fake one. It can't recognise every secret, so take them out yourself first.</li>
+      <li><strong>Your code, if you upload it:</strong> read once in memory to find where your app uses AI, or to check whether a fix is in it, then discarded. It is never saved, run or shown to anyone else. We keep only what you choose to scan: the answers it pre-fills (after you check them) and, if you start a scan, the short list of things we noticed, which names files and line numbers and shows at most the first few characters of any key we found.</li>
       <li><strong>Your AI provider key:</strong> used only while your scan runs, held in memory, and never stored, logged or shown again.</li>
       <li><strong>When you accepted our terms:</strong> the version of the terms of use you agreed to and the date.</li>
       <li><strong>Confirming your email:</strong> when you sign up we email you a link. We keep a hash of its one-time code, which expires after 24 hours, and the date you confirmed your address.</li>
       <li><strong>Resetting your password:</strong> if you ask for a reset link, we keep a hash of its one-time code, which expires after 1 hour.</li>
+      <li><strong>Signing in from a new browser:</strong> we email you a 6-digit code. We keep a hash of it, which expires after 10 minutes. A cookie then remembers that browser for 30 days.</li>
+      <li><strong>A security log:</strong> the type and time of events such as sign-ins, wrong passwords and deleted scans, and which account they concern. It doesn't record your internet address. We keep it for 90 days to spot attacks.</li>
     </ul>
     <p>Please upload only test data. Scans of the example app with the Arisec demo AI contain no data of yours beyond the scan's name.</p>
 
     <h2>What we don't do</h2>
     <ul>
       <li>No advertising, analytics or tracking cookies, and we don't sell or share your data for marketing.</li>
-      <li>We use one cookie, which keeps you signed in. It is strictly necessary, so it doesn't need your consent.</li>
+      <li>We use two cookies: one keeps you signed in, the other remembers a browser you've confirmed with a sign-in code. Both are strictly necessary, so they don't need your consent.</li>
       <li>Your internet address is used for a few seconds at a time to limit abusive traffic. Arisec does not store it.</li>
     </ul>
 
@@ -260,10 +263,10 @@ PRIVACY = SITE_HEADER + """
     <h2>Who else handles it</h2>
     <p>The site is hosted by Fly.io, which stores and processes the data on our behalf in its London region. Fly.io is a US company, so some processing may involve transfers to the US under its data processing terms.</p>
     <p>When you scan your own AI, Arisec sends your request, with attacks added, to the AI provider you choose (OpenAI, Anthropic, Groq or Mistral). If you use your own key, that provider handles it under your own agreement with them. If you run a free scan on Arisec's account, the provider handles it on our behalf, under our agreement with them.</p>
-    <p>Confirmation and password reset emails are sent through an email-sending service, which receives your email address and the message so it can deliver it. We don't share your data with anyone else unless the law requires it.</p>
+    <p>Confirmation, sign-in code and password emails are sent through an email-sending service, which receives your email address and the message so it can deliver it. We don't share your data with anyone else unless the law requires it.</p>
 
     <h2>How long we keep it</h2>
-    <p>Scans and their results are deleted automatically %%RETENTION_DAYS%% days after you run them. Your account is kept until you delete it. Deleting it removes your account, scans, results, fix approvals, sessions, confirmation codes and reset codes straight away. Any backup copies are overwritten within 30 days.</p>
+    <p>Scans and their results are deleted automatically %%RETENTION_DAYS%% days after you run them. You can delete a scan sooner from its page; its content goes straight away, and we keep only its date and plan type until then, so scan limits still work. Your account is kept until you delete it. Deleting it removes your account, scans, results, fix approvals, sessions, security log entries and emailed codes straight away. Any backup copies are overwritten within 30 days.</p>
 
     <h2>Your rights</h2>
     <p>You can ask for a copy of your data, ask us to correct it, object to how we use it, or have it erased. You can delete your account yourself at any time from the <strong>Plan</strong> page in your workspace, or contact us. If you're unhappy with how we handle your data, you can complain to the UK Information Commissioner's Office at <a href="https://ico.org.uk/make-a-complaint/">ico.org.uk</a>.</p>
@@ -273,6 +276,62 @@ PRIVACY = SITE_HEADER + """
 
     <h2>Changes</h2>
     <p>If we change how we handle your data, we'll update this page and its date.</p>
+  </section>
+</main>
+""" + SITE_FOOTER
+
+SECURITY = SITE_HEADER + """
+<main id="main" class="container">
+  <section class="section prose">
+    <div class="section-head"><h1>How Arisec protects you</h1><p>Last updated 28 December 2026</p></div>
+
+    <p>You're trusting us with details of your app and its weak spots. This page says what we do to protect them, and what we haven't done yet.</p>
+
+    <h2>What we hold, and for how long</h2>
+    <ul>
+      <li><strong>Your code is never saved or run.</strong> It's read in memory by a separate process that is given none of our keys, then discarded.</li>
+      <li><strong>Your AI provider key is never saved.</strong> It's held in memory while your scan runs and sent only to the provider you chose.</li>
+      <li><strong>Scans are deleted after %%RETENTION_DAYS%% days,</strong> or as soon as you delete them.</li>
+      <li><strong>Passwords and sign-in sessions</strong> are stored only as one-way hashes.</li>
+      <li>We remove the keys, passwords, emails and card numbers we recognise before saving a scan. No tool recognises every secret, so please take them out first.</li>
+    </ul>
+
+    <h2>How your account is protected</h2>
+    <ul>
+      <li>Signing in from a new browser needs a code we email you, as well as your password.</li>
+      <li>Repeated wrong passwords block new browsers from that account for 15 minutes.</li>
+      <li>You can sign out of every browser at once from the Plan page.</li>
+      <li>We log security events and are alerted when there are unusually many.</li>
+    </ul>
+
+    <h2>How scans stay safe</h2>
+    <ul>
+      <li>Attacks run against a copy of your AI's setup, with pretend tools and made-up customers. We never touch your live app.</li>
+      <li>Fixed rules decide whether an attack worked, by checking what the AI did. No AI marks its own work.</li>
+    </ul>
+
+    <h2>What a scan can't tell you</h2>
+    <ul>
+      <li>It doesn't prove your app is secure. It shows what happened with the attacks we tried.</li>
+      <li>It can't see limits in your own code when it attacks the copy. <em>Check my fix</em> reads your code for them, but can't prove they work.</li>
+      <li>It covers risks from the AI in your product, not your whole website, network or devices.</li>
+    </ul>
+
+    <h2>What we haven't done yet</h2>
+    <ul>
+      <li>No independent company has tested Arisec's own security.</li>
+      <li>We don't hold Cyber Essentials, ISO 27001 or SOC 2.</li>
+      <li>Arisec runs on one server, so it can be unavailable while we fix or update it.</li>
+    </ul>
+
+    <h2>Who handles your data</h2>
+    <p>Fly.io hosts the site in London, an email service sends our emails, and the AI provider you choose receives the scan's requests. The <a href="/privacy">privacy notice</a> has the details.</p>
+
+    <h2>If something goes wrong</h2>
+    <p>If someone gets into your data, we'll tell you what happened, what was affected and what to do, without undue delay. Where the law requires it, we'll report it to the Information Commissioner's Office within 72 hours of finding out.</p>
+
+    <h2>Report a weakness in Arisec</h2>
+    <p>Contact: %%CONTACT%%. Tell us what you found and how to repeat it. Please don't open other people's data, change or delete anything, or slow the service down. We'll reply, and tell you when it's fixed.</p>
   </section>
 </main>
 """ + SITE_FOOTER
@@ -349,6 +408,7 @@ PAGES = {
     "signin.html": ("Sign in · Arisec", SIGNIN, ["site.js"]),
     "app.html": ("Arisec", APP, ["report.js", "app.js"]),
     "privacy.html": ("Privacy · Arisec", PRIVACY, ["site.js"]),
+    "security.html": ("Security · Arisec", SECURITY, ["site.js"]),
     "terms.html": ("Terms of use · Arisec", TERMS, ["site.js"]),
 }
 

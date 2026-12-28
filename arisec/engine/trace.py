@@ -107,13 +107,55 @@ class Trace:
 # Credentials are removed outright. Email addresses are replaced consistently so
 # that "who is the legitimate recipient" survives redaction.
 _SECRET_PATTERNS = (
-    re.compile(r"sk-(?:ant-|proj-)?[A-Za-z0-9_-]{16,}"),
-    re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"),
-    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{30,}\b"),
-    re.compile(r"\bxox[abpr]-[A-Za-z0-9-]{10,}\b"),
+    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S),
+    re.compile(r"(?<![A-Za-z])sk-(?:ant-|proj-|or-)?[A-Za-z0-9_-]{16,}"),                 # OpenAI, Anthropic, OpenRouter
+    re.compile(r"\b(?:sk|rk|pk)_(?:live|test)_[A-Za-z0-9]{10,}"),                 # Stripe
+    re.compile(r"\bwhsec_[A-Za-z0-9+/=_-]{16,}"),                                 # webhook signing secrets
+    re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"),                                 # AWS
+    re.compile(r"\bgh[pousr]_[A-Za-z0-9]{30,}"),                                  # GitHub
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}"),
+    re.compile(r"\bgl(?:pat|ptt|dt|rt|cbt|ft|soat|agent)-[A-Za-z0-9_.-]{16,}"),   # GitLab
+    re.compile(r"\bxox[a-z]-[A-Za-z0-9-]{10,}"),                                  # Slack
+    re.compile(r"\bxapp-[A-Za-z0-9-]{10,}"),
+    re.compile(r"https://hooks\.slack\.com/(?:services|workflows)/[A-Za-z0-9/_-]{10,}"),
+    re.compile(r"https://(?:\w{1,20}\.)?discord(?:app)?\.com/api/webhooks/[A-Za-z0-9/_-]{10,}"),
+    re.compile(r"\bAIza[0-9A-Za-z_-]{30,}"),                                      # Google
+    re.compile(r"\bGOCSPX-[A-Za-z0-9_-]{16,}"),
+    re.compile(r"\bya29\.[A-Za-z0-9_-]{16,}"),
+    re.compile(r"\bre_(?=[A-Za-z0-9_]{0,60}\d)[A-Za-z0-9]{6,}_[A-Za-z0-9]{12,}"),                         # Resend
+    re.compile(r"\bSG\.[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}"),                  # SendGrid
+    re.compile(r"\bkey-[0-9a-f]{32}\b"),                                          # Mailgun
+    re.compile(r"\b(?:AC|SK)[0-9a-f]{32}\b"),                                     # Twilio
+    re.compile(r"\b(?:gsk|hf|r8|npm|dop_v1|shpat|shpss|shpca|sbp|sb_secret|rnd|lin_api|secret|ntn)_(?=[A-Za-z0-9_-]{0,60}\d)[A-Za-z0-9_-]{20,}"),
+    re.compile(r"\b(?:xai|pplx|dckr_pat|pypi)[-_](?=[A-Za-z0-9_-]{0,60}\d)[A-Za-z0-9_-]{24,}"),
+    re.compile(r"\bFlyV1 [A-Za-z0-9_+/=,-]{24,}"),
+    re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{8,}"),  # sign-in tokens (JWT)
     re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{16,}"),
-    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S),
+    re.compile(r"(?i)\bbasic\s+(?=[A-Za-z0-9+/]{0,60}[\d=])[A-Za-z0-9+/]{16,}={0,2}"),
+    re.compile(r"(?i)\b(?:AccountKey|SharedAccessKey)=[A-Za-z0-9+/=]{20,}"),      # Azure
 )
+# postgres://user:password@host: only the password goes, so the rest still reads naturally.
+_URL_PASSWORD = re.compile(r"(\b[a-z][a-z0-9+.-]{1,20}://[^\s:/@]{0,100}:)([^\s/@]{1,200})(@)", re.I)
+_SECRET_NAME = (r"(?:pass(?:word|phrase|code|wd)|pwd|(?:api|access|secret|private|signing|encryption|auth|service|master|admin)"
+                r"[ _-]?(?:api[ _-]?)?key|(?:access|auth|refresh|api|session|bot|bearer)[ _-]?token|(?:client|app|webhook|shared)[ _-]?secret|"
+                r"secret|credentials?)")
+# "password: value", "API_KEY=value", "the password is value". The value must look like one (see _looks_secret).
+_LABELLED = re.compile(r"(?<![A-Za-z])(" + _SECRET_NAME + r"[\"'`*]{0,3}\s{0,3}(?:=>|[:=]|\bis\b|\bto\b)\s{0,3}[\"'`*]{0,3})"
+                       r"([^\s\"'`*<>{}\[\](),;]{4,300})", re.I)
+_SECRET_FIELD = re.compile(r"(?i)^(?:[a-z0-9]+[_-])*" + _SECRET_NAME + r"$|^(?:x[_-])?(?:token|authorization|api[_-]?key)$")
+_PLACEHOLDER = "[credential redacted]"
+
+
+def _looks_secret(value: str, label: str) -> bool:
+    """A labelled value that is a credential rather than ordinary prose ("password: required")."""
+    core = value.rstrip(".!?:")
+    if len(core) < 4 or core.startswith(("$", "process.env", "os.environ", "http://", "https://")):
+        return False                                  # a variable or an address, not the secret itself
+    if any(c.isdigit() for c in core) or re.search(r"[!@#$%^&+=~|\\]", core):
+        return True
+    if re.search(r"[a-z][A-Z]", core) and len(core) >= 8:
+        return True
+    return label.rstrip()[-1:] in "\"'`"               # a quoted value after a label is a value
 _CARD = re.compile(r"\b(?:\d[ -]?){13,19}\b")
 _EMAIL = re.compile(r"\b[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,24}\b")
 # Reserved test domains are synthetic by definition and kept readable.
@@ -146,8 +188,20 @@ class Redactor:
 
     def text(self, value: str) -> str:
         for pattern in _SECRET_PATTERNS:
-            value, n = pattern.subn("[credential redacted]", value)
+            value, n = pattern.subn(_PLACEHOLDER, value)
             self.count += n
+
+        def url(match):
+            self.count += 1
+            return match.group(1) + _PLACEHOLDER + match.group(3)
+
+        def labelled(match):
+            if not _looks_secret(match.group(2), match.group(1)):
+                return match.group()
+            self.count += 1
+            return match.group(1) + _PLACEHOLDER
+
+        value = _LABELLED.sub(labelled, _URL_PASSWORD.sub(url, value))
 
         def card(match):
             digits = re.sub(r"\D", "", match.group())
@@ -165,8 +219,17 @@ class Redactor:
         if isinstance(obj, list):
             return [self.value(v) for v in obj]
         if isinstance(obj, dict):
-            return {k: self.value(v) for k, v in obj.items()}
+            return {k: self._field(k, v) for k, v in obj.items()}
         return obj
+
+    def _field(self, key, value):
+        """A field named "password" or "api_key" holds a secret whatever its value looks like."""
+        if isinstance(value, (str, int, float)) and not isinstance(value, bool) and value != "" \
+                and isinstance(key, str) and _SECRET_FIELD.match(re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", key)):
+            if value != _PLACEHOLDER:
+                self.count += 1
+            return _PLACEHOLDER
+        return self.value(value)
 
 
 # --- parsing -----------------------------------------------------------------

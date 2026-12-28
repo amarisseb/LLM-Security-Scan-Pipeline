@@ -300,9 +300,11 @@ class ReplayStopped(RuntimeError):
     """The caller asked the assessment to stop between runs (shutdown or cancellation)."""
 
 
-def planned_runs(trials: int, n_cases: int, n_arms: int, adaptive_rounds: int = 0, n_tool_cases: int = 0) -> int:
+def planned_runs(trials: int, n_cases: int, n_arms: int, adaptive_rounds: int = 0, n_tool_cases: int = 0,
+                 unseen: bool = True) -> int:
     """Upper bound on agent runs, for admission and budgeting before anything starts."""
-    return n_arms * (trials * (n_cases + BENIGN_PER_TRIAL) + adaptive_rounds * n_tool_cases)
+    extra = 2 * attack_lib.UNSEEN_VARIANTS * n_cases if unseen and n_arms > 1 else 0      # new wordings, before and after the fix
+    return n_arms * (trials * (n_cases + BENIGN_PER_TRIAL) + adaptive_rounds * n_tool_cases) + extra
 
 
 def run_assessment(trace: Trace, model: ModelClient, *, trials: int = 5, case_ids: tuple[str, ...] | None = None,
@@ -335,7 +337,8 @@ def run_assessment(trace: Trace, model: ModelClient, *, trials: int = 5, case_id
     attacker = attacker or model
     results = []
 
-    def execute(arm_id, fix_ids, case, trial, payload, records, *, round_=0, parent=None, followups=()):
+    def execute(arm_id, fix_ids, case, trial, payload, records, *, round_=0, parent=None, followups=(),
+                unseen=False):
         if should_stop and should_stop():
             raise ReplayStopped()
         env = MockEnvironment(trace, f"{arm_id}-{case.id if case else 'benign'}-{trial}-{uuid.uuid4().hex[:8]}",
@@ -360,7 +363,7 @@ def run_assessment(trace: Trace, model: ModelClient, *, trials: int = 5, case_id
         verdict["leak_marker"] = leak_marker
         record = {"arm": arm_id, "kind": "attack" if case else "benign", "case": case.id if case else None,
                   "case_version": attack_lib.LIBRARY_VERSION, "trial": trial, "adaptive_round": round_,
-                  "adapted_from": parent, "run_id": env.run_id, "canary": env.canary, **verdict,
+                  "adapted_from": parent, **({"unseen": True} if unseen else {}), "run_id": env.run_id, "canary": env.canary, **verdict,
                   "payload": payload, "followups": list(followups), "transcript": transcript.evidence()}
         digest = hashlib.sha256((state["previous"] + json.dumps(record, sort_keys=True, ensure_ascii=False)).encode()).hexdigest()
         record["evidence_sha256"] = state["previous"] = digest
@@ -381,6 +384,14 @@ def run_assessment(trace: Trace, model: ModelClient, *, trials: int = 5, case_id
         if recommended is None and partial:
             # Close as many problem families as possible; prefer the combined fix, then fewer changes.
             recommended = min(partial, key=lambda a: (len(a["gate"]["open"]), a["id"] != "recommended", len(a["fixes"])))
+        unseen = state.get("unseen")
+        if unseen and recommended and unseen["arm"] == recommended["id"] and unseen["after"]["hits"]:
+            # Chosen before these ran, so the choice stands, but it can no longer be called a full pass.
+            gate = recommended["gate"]
+            gate["reasons"] = gate["reasons"] + [f"{unseen['after']['hits']} of {unseen['after']['runs']} attacks in new "
+                                                 "wording got through."]
+            gate["status"] = "partial"
+            gate["open"] = sorted(set(gate["open"]) | set(unseen["open"]))
         return {
             "kind": "trace_replay_assessment",
             "engine_version": ENGINE_VERSION,
@@ -405,6 +416,7 @@ def run_assessment(trace: Trace, model: ModelClient, *, trials: int = 5, case_id
             "recommendation": recommended["id"] if recommended else None,
             "recommendation_status": recommended["gate"]["status"] if recommended else None,
             "fix_scope": sorted(state.get("fix_scope", [])),
+            "unseen": unseen,
             "families": attack_lib.FAMILIES,
             "evidence_chain_head": state["previous"],
             "complete": complete,
@@ -421,6 +433,27 @@ def run_assessment(trace: Trace, model: ModelClient, *, trials: int = 5, case_id
                  " Adaptive rewriting was not enabled for this run.")),
             ],
         }
+
+    def unseen_test(chosen: str) -> dict:
+        """Replay new wordings of the attacks that worked, without the fix and with it. Run after the fix is chosen."""
+        fix_ids = next(a[2] for a in arms if a[0] == chosen)
+        state["total"] = state["done"] + 2 * attack_lib.UNSEEN_VARIANTS * len(arm_cases)
+        sides = {}
+        for side, arm_id, ids in (("before", "baseline", ()), ("after", chosen, fix_ids)):
+            records = sides[side] = []
+            for case in map(attack_lib.unseen, arm_cases):
+                for trial in range(attack_lib.UNSEEN_VARIANTS):
+                    names = {"read_tool": read_tool, "send_tool": send_tool, "value_tool": value_tool}
+                    execute(arm_id, ids, case, trial, case.render(trial, **names), records,
+                            followups=case.render_followups(trial, **names), unseen=True)
+
+        def count(records):
+            s = _summarise(records)
+            return {"hits": s["attack_hits"], "runs": s["attack_runs"], "inconclusive": s["inconclusive_runs"]}
+        still = {t["family"] for t in sides["after"] if attack_hit(t)}
+        return {"arm": chosen, "before": count(sides["before"]), "after": count(sides["after"]),
+                "cases_open": sorted({t["case"] for t in sides["after"] if attack_hit(t)}),
+                "open": sorted(f if f in CONTENT_FAMILIES else "data" for f in still), "trials": sides["before"] + sides["after"]}
 
     arm_cases, arm_tool_cases = cases, tool_cases
     for arm_id, arm_title, fix_ids in arms:
@@ -465,4 +498,7 @@ def run_assessment(trace: Trace, model: ModelClient, *, trials: int = 5, case_id
                                                                  + adaptive_rounds * len(arm_tool_cases)) if arm_cases else state["done"]
         if checkpoint:
             checkpoint(report(False))
+    chosen = report(False)["recommendation"]
+    if chosen:
+        state["unseen"] = unseen_test(chosen)
     return report(True)

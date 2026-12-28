@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Security · Arisec</title>
+<meta name="description" content="Arisec finds out whether the AI assistant in your app can be tricked into leaking data, shows you exactly what happened, and helps you fix it. Your first scan is free.">
+<link rel="stylesheet" href="/static/arisec.css"></head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="site-header"><div class="container">
+  <a class="brand" href="/" data-logo>Arisec</a>
+  <nav class="site-nav" aria-label="Main"><a href="/#how">How it works</a><a href="/example">Example report</a><a href="/#pricing">Pricing</a><a href="/#faq">FAQ</a></nav>
+  <div class="site-actions" id="site-actions"><a class="btn quiet sm" href="/signin">Sign in</a><a class="btn sm" href="/signin#create">Get a free scan</a></div>
+</div></header>
+<main id="main" class="container">
+  <section class="section prose">
+    <div class="section-head"><h1>How Arisec protects you</h1><p>Last updated 28 December 2026</p></div>
+
+    <p>You're trusting us with details of your app and its weak spots. This page says what we do to protect them, and what we haven't done yet.</p>
+
+    <h2>What we hold, and for how long</h2>
+    <ul>
+      <li><strong>Your code is never saved or run.</strong> It's read in memory by a separate process that is given none of our keys, then discarded.</li>
+      <li><strong>Your AI provider key is never saved.</strong> It's held in memory while your scan runs and sent only to the provider you chose.</li>
+      <li><strong>Scans are deleted after %%RETENTION_DAYS%% days,</strong> or as soon as you delete them.</li>
+      <li><strong>Passwords and sign-in sessions</strong> are stored only as one-way hashes.</li>
+      <li>We remove the keys, passwords, emails and card numbers we recognise before saving a scan. No tool recognises every secret, so please take them out first.</li>
+    </ul>
+
+    <h2>How your account is protected</h2>
+    <ul>
+      <li>Signing in from a new browser needs a code we email you, as well as your password.</li>
+      <li>Repeated wrong passwords block new browsers from that account for 15 minutes.</li>
+      <li>You can sign out of every browser at once from the Plan page.</li>
+      <li>We log security events and are alerted when there are unusually many.</li>
+    </ul>
+
+    <h2>How scans stay safe</h2>
+    <ul>
+      <li>Attacks run against a copy of your AI's setup, with pretend tools and made-up customers. We never touch your live app.</li>
+      <li>Fixed rules decide whether an attack worked, by checking what the AI did. No AI marks its own work.</li>
+    </ul>
+
+    <h2>What a scan can't tell you</h2>
+    <ul>
+      <li>It doesn't prove your app is secure. It shows what happened with the attacks we tried.</li>
+      <li>It can't see limits in your own code when it attacks the copy. <em>Check my fix</em> reads your code for them, but can't prove they work.</li>
+      <li>It covers risks from the AI in your product, not your whole website, network or devices.</li>
+    </ul>
+
+    <h2>What we haven't done yet</h2>
+    <ul>
+      <li>No independent company has tested Arisec's own security.</li>
+      <li>We don't hold Cyber Essentials, ISO 27001 or SOC 2.</li>
+      <li>Arisec runs on one server, so it can be unavailable while we fix or update it.</li>
+    </ul>
+
+    <h2>Who handles your data</h2>
+    <p>Fly.io hosts the site in London, an email service sends our emails, and the AI provider you choose receives the scan's requests. The <a href="/privacy">privacy notice</a> has the details.</p>
+
+    <h2>If something goes wrong</h2>
+    <p>If someone gets into your data, we'll tell you what happened, what was affected and what to do, without undue delay. Where the law requires it, we'll report it to the Information Commissioner's Office within 72 hours of finding out.</p>
+
+    <h2>Report a weakness in Arisec</h2>
+    <p>Contact: %%CONTACT%%. Tell us what you found and how to repeat it. Please don't open other people's data, change or delete anything, or slow the service down. We'll reply, and tell you when it's fixed.</p>
+  </section>
+</main>
+<footer class="site-footer"><div class="container between">
+  <span>© Arisec · Security testing for the AI in your product · <a href="/security">Security</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></span>
+  <span>Scans use fake customer data and a test mail address. Results describe the AI and request tested, not a guarantee.</span>
+</div></footer>
+<script src="/static/ui.js"></script><script src="/static/site.js"></script>
+</body></html>

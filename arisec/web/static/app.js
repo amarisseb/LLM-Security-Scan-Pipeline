@@ -196,15 +196,31 @@
         clearInterval(timer);
         view.textContent = "";
         view.appendChild(add(el("div", "page-head"), add(el("div", "stack"), el("h1", "", c.title || "Check"), meta),
-          c.status === "complete" ? U.link("Run again", "#/new", "btn secondary", "repeat") : null));
+          add(el("div", "row"), deleteScan(id), c.status === "complete" ? U.link("Run again", "#/new", "btn secondary", "repeat") : null)));
         if (c.status !== "complete") { view.appendChild(empty("findings", c.status === "interrupted" ? "This check stopped" : "This check failed", c.message || "No result was kept.", U.link("Start a new check", "#/new", "btn", "plus"))); return; }
         var root = el("div", "stack"); view.appendChild(root);
-        mounted = window.ArisecReport.mount(root, c, { tier: c.tier, tab: tab, fixRequestUrl: "/api/checks/" + id + "/fix-request", suiteUrl: c.tier === "agent" ? "/api/checks/" + id + "/suite" : null,
+        mounted = window.ArisecReport.mount(root, c, { tier: c.tier, tab: tab, fixRequestUrl: "/api/checks/" + id + "/fix-request", checkFixUrl: session.demo_only ? null : "/api/checks/" + id + "/check-fix", suiteUrl: c.tier === "agent" ? "/api/checks/" + id + "/suite" : null,
           fixPack: c.tier === "agent" ? { url: "/api/checks/" + id + "/fix-pack", approveUrl: "/api/checks/" + id + "/fix-pack/approve", zipUrl: "/api/checks/" + id + "/fix-pack.zip" } : null,
           upgrade: { label: "See the Agent tier", href: "#/plan" } });
       }).catch(function (e) { clearInterval(timer); failure(e); });
     }
     tick(); timer = setInterval(tick, 3000);
+  }
+
+  /* asks once more in place, so one stray click can't delete a report */
+  function deleteScan(id) {
+    var box = el("div", "row"), ask = U.button("Delete scan", "quiet");
+    ask.addEventListener("click", function () {
+      var yes = U.button("Delete for good", "danger"), no = U.button("Keep it", "quiet"), note = el("span", "small", "This can't be undone.");
+      note.setAttribute("role", "status"); box.textContent = ""; add(box, note, yes, no); no.focus();
+      no.addEventListener("click", function () { box.textContent = ""; box.appendChild(ask); ask.focus(); });
+      yes.addEventListener("click", function () {
+        yes.disabled = true;
+        U.api("/api/checks/" + id + "/delete", { method: "POST" }).then(function () { location.hash = "#/checks"; })
+          .catch(function (e) { note.textContent = e.message; yes.disabled = false; });
+      });
+    });
+    return add(box, ask);
   }
 
   /* ---------- new check ---------- */
@@ -228,7 +244,7 @@
     var file = el("input"); file.type = "file"; file.accept = ".json,.jsonl,application/json"; file.id = "trace-file"; file.className = "sr-only";
     var fileBtn = el("label", "btn secondary sm"); fileBtn.htmlFor = "trace-file"; add(fileBtn, icon("upload"), "Upload .json or .jsonl");
     var exampleBtn = U.button("Use the Deskmate example", "quiet sm", "file");
-    var drop = add(el("div", "dropzone"), add(el("div", "stack"), el("strong", "", "Add a request"), el("span", "muted small", "From integrations/capture/arisec_capture.py. Emails, card numbers and keys are redacted on upload.")),
+    var drop = add(el("div", "dropzone"), add(el("div", "stack"), el("strong", "", "Add a request"), el("span", "muted small", "From integrations/capture/arisec_capture.py. Remove passwords and keys first. Arisec also removes the ones it recognises, along with emails and card numbers.")),
       add(el("div", "row"), fileBtn, exampleBtn, file));
     var pick = el("select", "input"); pick.id = "trace-line";
     var pickField = add(el("label", "field"), el("span", "lbl", "Request in this file"), pick); pickField.hidden = true;
@@ -529,7 +545,19 @@
       if (session.contact_email) add(ask, " ", U.link("Email us to upgrade", "mailto:" + session.contact_email + "?subject=" + encodeURIComponent("Upgrade my Arisec plan"), ""));
       view.appendChild(add(el("div", "callout"), icon("info"), ask));
     }
+    view.appendChild(signOutEverywhere());
     view.appendChild(deleteAccount());
+  }
+
+  function signOutEverywhere() {
+    var go = U.button("Sign out everywhere", "secondary"), err = el("p", "error-text"); err.setAttribute("role", "alert");
+    go.addEventListener("click", function () {
+      go.disabled = true;
+      U.api("/api/account/sign-out-everywhere", { method: "POST" }).then(function () { location.href = "/signin"; })
+        .catch(function (e) { err.textContent = e.message; go.disabled = false; });
+    });
+    return add(el("div", "panel"), add(el("div", "panel-body stack"), el("h2", "", "Sign-in security"),
+      el("p", "muted small", "Lost a device, or think someone else has been in your account? This signs out every browser, including this one. Each will need your password and an emailed code to get back in."), add(el("div", "row"), go), err));
   }
 
   function deleteAccount() {

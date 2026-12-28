@@ -95,6 +95,23 @@ def _change(fix_id: str, tools: list[dict]) -> str:
     return FIXES[fix_id].summary
 
 
+def recommended(result: dict, findings: list[dict]) -> dict | None:
+    return next((a for a in result.get("arms", []) if findings and a["id"] == result.get("recommendation")
+                 and (a.get("gate") or {}).get("status") in ("passed", "partial")), None)
+
+
+def fix_ids(result: dict, vulnerabilities: dict) -> list[str]:
+    """The changes a scan asks for: the tested combination when there is one, otherwise the usual fixes."""
+    findings = vulnerabilities.get("findings", [])
+    rec = recommended(result, findings)
+    if rec:
+        return list(rec["fixes"])
+    out: list[str] = []
+    for f in findings:
+        out += [fid for fid in f["suggested_fixes"] if fid in FIXES and fid not in out]
+    return sorted(out, key=lambda fid: FIXES[fid].rung)
+
+
 def build(result: dict, vulnerabilities: dict, *, title: str = "", scanned_at: str = "") -> dict:
     """Return {"text", "fixes", "findings", "observations"}; text is None when there is nothing to fix."""
     inv = result.get("inventory", {})
@@ -106,18 +123,9 @@ def build(result: dict, vulnerabilities: dict, *, title: str = "", scanned_at: s
     if not findings and not observations:
         return {"text": None, "fixes": [], "findings": 0, "observations": 0}
 
-    rec = next((a for a in result.get("arms", []) if findings and a["id"] == result.get("recommendation")
-                and (a.get("gate") or {}).get("status") in ("passed", "partial")), None)
+    rec = recommended(result, findings)
     partial = bool(rec) and rec["gate"]["status"] == "partial"
-    if rec:
-        fix_ids = list(rec["fixes"])
-    else:
-        fix_ids = []
-        for f in findings:
-            for fid in f["suggested_fixes"]:
-                if fid in FIXES and fid not in fix_ids:
-                    fix_ids.append(fid)
-        fix_ids.sort(key=lambda fid: FIXES[fid].rung)
+    wanted = fix_ids(result, vulnerabilities)
 
     name = " ".join(title.split())[:80] or "my app"
     lines = [f"# Security fixes for {name}", "",
@@ -138,7 +146,7 @@ def build(result: dict, vulnerabilities: dict, *, title: str = "", scanned_at: s
                          f"attempts{ways}.")
         lines.append("")
 
-    if fix_ids:
+    if wanted:
         lines += ["## Changes to make", ""]
         if rec:
             lines += ["Arisec tested this combination of changes against the same attacks. It worked best and kept normal "
@@ -147,7 +155,7 @@ def build(result: dict, vulnerabilities: dict, *, title: str = "", scanned_at: s
                       "Arisec tested this combination of changes against the same attacks: together they stopped them "
                       "while normal requests kept working. Make all of them.", ""]
         n = 0
-        for fid in fix_ids:
+        for fid in wanted:
             if fid in SUPPORTING and not rec:
                 continue
             n += 1
@@ -160,7 +168,7 @@ def build(result: dict, vulnerabilities: dict, *, title: str = "", scanned_at: s
                              + ", ".join(_code(t["name"]) for t in reads)
                              + ", look up the signed-in user on the server and return only records that belong "
                                "to them, whatever ID or email the AI passes in.")
-        extra = [fid for fid in fix_ids if fid in SUPPORTING and not rec]
+        extra = [fid for fid in wanted if fid in SUPPORTING and not rec]
         if extra:
             lines += ["", "As extra protection, not instead of the changes above:"]
             lines += [f"- **{TITLES.get(fid, FIXES[fid].title)}.** {_change(fid, tools)}" for fid in extra]
@@ -181,5 +189,6 @@ def build(result: dict, vulnerabilities: dict, *, title: str = "", scanned_at: s
               "- Never put API keys or passwords in the code or in this conversation.",
               "- In a test version of my app, not the live one, try the thing each change should stop and show me it being refused. "
               "For example, ask for more than the limit allows.",
-              "- Tell me in plain English what you changed, and which changes, if any, you couldn't make.", ""]
-    return {"text": "\n".join(lines), "fixes": fix_ids, "findings": len(findings), "observations": len(observations)}
+              "- List the file and line of each check you added, so I can have Arisec confirm it's there. Say which changes, if any, "
+              "you couldn't make.", ""]
+    return {"text": "\n".join(lines), "fixes": wanted, "findings": len(findings), "observations": len(observations)}

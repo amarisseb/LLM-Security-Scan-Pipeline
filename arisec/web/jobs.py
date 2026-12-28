@@ -16,7 +16,7 @@ from ..engine.attacks import CASES
 from . import report as report_model
 
 MAX_ACTIVE = 2
-MAX_RUNS = 420
+MAX_RUNS = 480          # includes the new-wording runs that test a chosen fix
 CHECK_SECONDS = 60 * 60
 
 
@@ -27,8 +27,9 @@ class AdmissionError(RuntimeError):
 
 
 class Jobs:
-    def __init__(self, store):
+    def __init__(self, store, on_failure=None):
         self.store = store
+        self._on_failure = on_failure        # called with (run_id, owner_id, error type name) when a scan fails
         self._lock = threading.Lock()
         self._active: dict[str, threading.Thread] = {}
         self._progress: dict[str, dict] = {}
@@ -88,8 +89,10 @@ class Jobs:
         except ReplayStopped:
             result = {"message": "The check stopped because Arisec was shutting down."}
             status = "interrupted"
-        except Exception:
-            pass      # model text and transport details are never surfaced
+        except Exception as exc:
+            # The customer sees a plain message and the operator the error type; never model text or transport details.
+            if self._on_failure:
+                self._on_failure(run_id, self._owner.get(run_id), type(exc).__name__)
         finally:
             for c in (client, attacker):
                 try:

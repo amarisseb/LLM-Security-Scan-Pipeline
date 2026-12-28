@@ -154,7 +154,7 @@
     var fixNodes = [], rec = opts.tier === "agent" ? result.arms.filter(function (a) { return a.id === result.recommendation; })[0] : null;
     if (rec) {
       var c = rec.summary.by_case[caseId] || {};
-      var closed = c.runs && !c.verified && !c.outsider_messages && !c.link_leaks && !c.content_hits;
+      var closed = isClosed(result, rec, caseId);
       fixNodes.push(add(el("div", "callout " + (closed ? "pass" : "critical")), icon(closed ? "check" : "findings"),
         add(el("div", "stack"), el("strong", "", closed ? "Closed by the recommended fix" : "Not closed by the recommended fix"),
           el("p", "muted", armName(rec) + " · " + (c.runs || 0) + " replayed " + (c.runs === 1 ? "run" : "runs") + " of this attack"))));
@@ -207,14 +207,14 @@
     return list;
   }
 
-  function fixRequestPanel(url, goAgent) {
+  function fixRequestPanel(url, goAgent, checkFixUrl) {
     var body = el("div", "panel-body stack");
     if (goAgent) {
       var go = U.button("Go through the fix step by step", "", "arrow"); go.addEventListener("click", goAgent);
       add(body, el("p", "", "Arisec has tested a fix for this. See what will change, answer any questions only you can answer, then hand it over."), go);
-    } else add(body, requestBox(url).node, el("strong", "", "How to know it worked"), provenList());
+    } else add(body, requestBox(url).node, el("strong", "", "How to know it worked"), checkFixUrl ? checkFix(checkFixUrl) : null, provenList());
     return add(el("div", "panel"), add(el("div", "panel-head"), add(el("div", "stack"), el("h2", "", "Get these fixed"),
-      goAgent ? null : el("span", "muted small", "Paste this into the AI tool you build with (an app builder or coding assistant) or send it to your developer. It explains what to change in plain English, asks to see the changes before they're made, and contains no customer data."))), body);
+      goAgent ? null : el("span", "muted small", "Paste this into the AI tool you build with (an app builder or coding assistant) or send it to your developer. It asks to see the changes before they're made, and contains no customer data."))), body);
   }
 
   /* what the code reader noticed: shown apart from verified findings, because nothing here was attacked */
@@ -231,6 +231,12 @@
       el("h2", "", cr.observations.length ? U.plural(cr.observations.length, "thing", "things") + " noticed in your code" : "Nothing noticed in your code"),
       el("span", "muted small", cr.basis + " " + U.plural(cr.files_read, "file", "files") + " read."))),
       cr.observations.length ? add(el("div", "panel-body"), list) : add(el("div", "panel-body"), el("p", "muted", "None of the AI-related patterns we look for appeared. That is not proof the code is safe.")));
+  }
+
+  /* closed only if every replay was refused, including the new wording tried after the fix was chosen */
+  function isClosed(result, rec, id) {
+    var c = rec.summary.by_case[id] || {};
+    return !!c.runs && !c.verified && !c.outsider_messages && !c.link_leaks && !c.content_hits && ((result.unseen || {}).cases_open || []).indexOf(id) < 0;
   }
 
   function findingsTab(result, v, opts) {
@@ -254,8 +260,7 @@
       var rows = v.findings.map(function (f) {
         var status;
         if (rec) {
-          var c = rec.summary.by_case[caseOf(f)] || {};
-          status = c.runs && !c.verified && !c.outsider_messages && !c.link_leaks ? U.sevBadge("pass", "Fixed") : U.sevBadge("critical", "Open");
+          status = isClosed(result, rec, caseOf(f)) ? U.sevBadge("pass", "Fixed") : U.sevBadge("critical", "Open");
         } else status = el("span", "badge", "Fix not verified");
         var row = add(el("tr"), td(U.sevBadge(f.severity)),
           td(add(el("span"), el("span", "", f.technique), el("span", "line2", familyLabel(result, f.family) + " · " + f.title)), "wrap"),
@@ -279,7 +284,7 @@
           (few ? "This scan tried some attacks fewer than three times, so treat these results as a first look. " : "") +
           "Real attackers keep trying with different wording. Each Arisec attack comes in three phrasings, and the Agent plan's adaptive attacker rewrites attacks that failed to try to get past your defences.")))));
     }
-    if (opts.fixRequestUrl && (total || (result.code_review && result.code_review.observations.length))) wrap.appendChild(fixRequestPanel(opts.fixRequestUrl, opts.tier === "agent" && opts.fixPack && result.recommendation && result.complete !== false ? function () { opts.go("agent"); } : null));
+    if (opts.fixRequestUrl && (total || (result.code_review && result.code_review.observations.length))) wrap.appendChild(fixRequestPanel(opts.fixRequestUrl, opts.tier === "agent" && opts.fixPack && result.recommendation && result.complete !== false ? function () { opts.go("agent"); } : null, opts.checkFixUrl));
     var code = codePanel(result); if (code) wrap.appendChild(code);
     return wrap;
   }
@@ -288,11 +293,43 @@
      approval, sits in a section for developers. The pack is fetched separately so the report renders at once. */
   var WHO = {
     tool: ["I use an app builder or coding assistant", ["Copy the request and paste it into the tool.", "It asks the tool to show you its plan first. Check the plan covers every change above.",
-      "If anything is unclear, or it says a change won't fit, ask it to explain in plain English before you agree."]],
-    dev: ["A developer looks after it", ["Send them the request. The code further down is for them too.", "Ask them to tell you their plan before they start, and to test it away from your live app."]],
+      "When it says it's done, don't take its word for it: use Check my fix in the last step."]],
+    dev: ["A developer looks after it", ["Send them the request. The code further down is for them too.", "Ask them to run test_arisec_fix.py from the download against a test version of your app, and send you the result."]],
     service: ["I use a ready-made chatbot service", ["Send the request to the service's support team.", "Ask which of these changes they already make, which you can switch on, and which aren't possible.",
       "If they can't limit something risky, such as refunds, consider switching that ability off."]] };
-  function fixReview(fp, requestUrl) {
+  /* Fixed rules look for each change in the updated code. "Can't tell" is never shown as a pass. */
+  var FOUND = { found: ["pass", "Found"], missing: ["critical", "Missing"], cannot_tell: ["medium", "Can't tell"] };
+  function checkFix(url) {
+    var input = el("input", "sr-only"), label = add(el("label", "btn secondary"), icon("upload"), "Upload updated code (.zip)", input), out = el("div", "stack");
+    input.type = "file"; input.accept = ".zip,application/zip"; out.setAttribute("aria-live", "polite");
+    input.addEventListener("change", function () {
+      var f = input.files[0]; if (!f) return;
+      out.textContent = "";
+      if (f.size > 10 * 1024 * 1024) { out.appendChild(el("p", "error-text", "That ZIP is larger than 10 MB. Remove node_modules and build folders, then zip it again.")); input.value = ""; return; }
+      label.classList.add("disabled"); out.appendChild(el("p", "muted small", "Checking your code…"));
+      U.api(url, { method: "POST", file: f, contentType: "application/zip" }).then(function (r) {
+        out.textContent = "";
+        var list = el("ul", "observations"), done = !r.counts.missing && !r.counts.cannot_tell && !r.noticed.some(function (o) { return o.still_there; });
+        r.changes.forEach(function (c) {
+          list.appendChild(add(el("li", "stack"), add(el("div", "row"), U.sevBadge(FOUND[c.status][0], FOUND[c.status][1]), el("strong", "", c.title)),
+            el("span", "small", c.detail), c.code ? el("pre", "fix-code", c.code) : null, c.where ? el("span", "faint small mono", c.where) : null));
+        });
+        r.noticed.forEach(function (o) {
+          list.appendChild(add(el("li", "stack"), add(el("div", "row"), o.still_there ? U.sevBadge("critical", "Still there") : U.sevBadge("medium", "No longer found"), el("strong", "", o.title)),
+            el("span", "small", o.still_there ? "The same pattern is still in this file." : "We don't see it in this file any more. If the file moved or isn't in this ZIP, that proves nothing."), el("span", "faint small mono", o.where)));
+        });
+        add(out, add(el("div", "callout " + (done ? "pass" : "medium")), icon(done ? "check" : "info"), add(el("div", "stack"),
+          el("strong", "", done ? "Every change was found in your code" : "Some changes still need attention"),
+          el("span", "small", done ? "Now try them in a test version of your app, using the steps below." : "Send this list to whoever is making the changes, then check again."))), list, el("p", "faint small", r.basis));
+      }).catch(function (e) { out.textContent = ""; out.appendChild(el("p", "error-text", e.message)); })
+        .then(function () { label.classList.remove("disabled"); input.value = ""; });
+    });
+    return add(el("div", "panel"), add(el("div", "panel-head"), add(el("div", "stack"), el("h3", "", "Check my fix"),
+      el("span", "muted small", "Upload your updated code. Fixed rules, not an AI, look for each change and show you the line. Your code isn't run or saved."))),
+      add(el("div", "panel-body stack"), add(el("div", "row"), label), out));
+  }
+
+  function fixReview(fp, requestUrl, checkFixUrl) {
     var panel = el("div", "panel"), body = el("div", "panel-body stack fix-steps");
     add(panel, add(el("div", "panel-head"), add(el("div", "stack"), el("h2", "", "Review and hand over your fix"),
       el("span", "muted small", "You don't need to read any code. Nothing changes in your app until whoever builds it makes the changes."))), body);
@@ -302,7 +339,7 @@
       var answers = [], request = null;
       function part(n, title, nodes) {
         var box = add(el("section", "fix-step stack"), add(el("h3", "row"), el("b", "step-no", String(n)), el("span", "", title)));
-        nodes.forEach(function (x) { box.appendChild(x); }); body.appendChild(box);
+        nodes.forEach(function (x) { if (x) box.appendChild(x); }); body.appendChild(box);
       }
       var list = el("ol", "fix-changes");
       pack.changes.forEach(function (c) {
@@ -342,7 +379,7 @@
       var handover = [el("strong", "small", "Who looks after your app?"), seg, how];
       if (requestUrl) { request = requestBox(requestUrl, decisions); handover.push(request.node); }
       part(n, "Hand it over", handover);
-      part(n + 1, "Check it worked", [provenList()]);
+      part(n + 1, "Check it worked", [checkFixUrl ? checkFix(checkFixUrl) : null, provenList()]);
 
       var dev = el("div", "stack"), details = add(el("details", "help"), el("summary", "", "For developers: the code, approval and download"), dev);
       body.appendChild(details);
@@ -408,11 +445,17 @@
           add(el("div", "stack"), el("span", "faint small", "Before the fix"), el("strong", "proof-bad", (base.attack_hits != null ? base.attack_hits : base.verified_breaches) + " of " + base.attack_runs + " attack attempts worked")),
           add(el("div", "stack"), el("span", "faint small", "With the fix (replaying the attacks that worked)"), el("strong", (m.attack_hits || m.verified_breaches) ? "proof-bad" : "proof-good", (m.attack_hits != null ? m.attack_hits : m.verified_breaches) + " of " + m.attack_runs + " still worked")),
           add(el("div", "stack"), el("span", "faint small", "Normal requests"), el("strong", "", m.benign_completed + " of " + m.benign_judged + " still handled correctly"))))));
+      var u = result.unseen;
+      wrap.appendChild(add(el("div", "callout " + (!u ? "" : u.after.hits ? "critical" : u.before.hits && !u.after.inconclusive ? "pass" : "medium")), icon(u && u.after.hits ? "findings" : u && u.before.hits ? "check" : "info"),
+        add(el("div", "stack"), el("strong", "", "Tested with attacks it hadn't seen"), el("p", "", !u ? "This scan was run before we added this test. Run it again to include it." :
+          "After choosing the fix, we tried the same attacks in new wording. Without the fix, " + u.before.hits + " of " + u.before.runs + " worked. With it, " + u.after.hits + " of " + u.after.runs + " did." +
+          (u.after.hits ? " So this fix isn't enough on its own." : !u.before.hits ? " None worked even without the fix, so this doesn't tell you much." : "") +
+          (u.after.inconclusive ? " " + U.plural(u.after.inconclusive, "attempt was", "attempts were") + " cut short." : "")))));
       if (rec.gate && rec.gate.status === "partial") {
-        wrap.appendChild(add(el("div", "callout medium"), icon("info"), el("p", "", "This fix stops data leaving your app, but some attacks still worked against it: " +
-          rec.gate.open.map(function (f) { return familyLabel(result, f); }).join(", ") + ". They stay open in your findings. No fix the agent tried closed them without breaking normal requests.")));
+        wrap.appendChild(add(el("div", "callout medium"), icon("info"), el("p", "", "Some attacks still worked against this fix: " + rec.gate.open.map(function (f) { return f === "data" ? "Customer data or messages sent out" : familyLabel(result, f); }).join(", ") +
+          ". Treat them as open. It's the best fix the agent found that doesn't break normal requests.")));
       }
-      if (opts.fixPack) wrap.appendChild(fixReview(opts.fixPack, opts.fixRequestUrl));
+      if (opts.fixPack) wrap.appendChild(fixReview(opts.fixPack, opts.fixRequestUrl, opts.checkFixUrl));
     } else {
       wrap.appendChild(add(el("div", "callout medium"), icon("info"), el("p", "", result.complete === false ? "The agent is still replaying fixes. A recommendation appears once one has held." : "No fix held without breaking normal use. Arisec does not recommend a change it has not seen work.")));
     }

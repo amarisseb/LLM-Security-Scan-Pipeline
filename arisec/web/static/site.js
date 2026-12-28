@@ -112,22 +112,23 @@
   /* sign in / create account / forgotten password */
   var form = document.getElementById("auth-form"), verifying = null, resetAvailable = false;
   if (form) {
-    var mode = "login", resetToken = null, $ = function (id) { return document.getElementById(id); };
+    var mode = "login", resetToken = null, challenge = null, $ = function (id) { return document.getElementById(id); };
     var MODES = {
       login: ["Sign in to Arisec", "Welcome back.", "Sign in"],
       signup: ["Get your free scan", "Create an account to run your free scan. No card needed.", "Create account"],
       forgot: ["Reset your password", "Enter your account's email address and we'll send you a link to choose a new password.", "Email me a reset link"],
-      reset: ["Choose a new password", "This signs you out everywhere else.", "Set new password"]
+      reset: ["Choose a new password", "This signs you out everywhere else.", "Set new password"],
+      code: ["Check your email", "This is a new browser, so we've emailed you a 6-digit code. It works for 10 minutes.", "Sign in"]
     };
     function setMode(m) {
       mode = m;
       $("mode-login").setAttribute("aria-pressed", String(m === "login")); $("mode-signup").setAttribute("aria-pressed", String(m === "signup"));
       $("auth-title").textContent = MODES[m][0]; $("auth-sub").textContent = MODES[m][1]; $("auth-submit").textContent = MODES[m][2];
       $("signup-terms").hidden = m !== "signup"; $("signup-perks").hidden = m !== "signup";
-      $("email-field").hidden = m === "reset"; $("password-field").hidden = m === "forgot";
+      $("email-field").hidden = m === "reset" || m === "code"; $("password-field").hidden = m === "forgot" || m === "code"; $("code-field").hidden = m !== "code";
       $("password-label").textContent = m === "reset" ? "New password" : "Password";
       $("password").setAttribute("autocomplete", m === "login" ? "current-password" : "new-password");
-      $("pw-hint").hidden = m === "login" || m === "forgot";
+      $("pw-hint").hidden = m === "login" || m === "forgot" || m === "code";
       $("forgot").hidden = m !== "login" || !resetAvailable;
       $("auth-error").textContent = "";
     }
@@ -172,11 +173,18 @@
       } else if (mode === "reset") {
         call = U.api("/api/auth/reset", { method: "POST", body: { token: resetToken, password: $("password").value } })
           .then(function () { $("password").value = ""; location.href = "/app"; });
+      } else if (mode === "code") {
+        call = U.api("/api/auth/code", { method: "POST", body: { challenge: challenge, code: $("login-code").value } })
+          .then(function () { location.href = "/app"; });
       } else {
         var body = { email: $("email").value, password: $("password").value };
         if (mode === "signup") body.accept_terms = true;
         call = U.api(mode === "login" ? "/api/auth/login" : "/api/auth/signup", { method: "POST", body: body })
-          .then(function () { $("password").value = ""; location.href = mode === "signup" ? "/app#/new" : "/app"; });
+          .then(function (r) {
+            $("password").value = "";
+            if (r.code_required) { challenge = r.challenge; $("login-code").value = ""; setMode("code"); $("login-code").focus(); return; }
+            location.href = mode === "signup" ? "/app#/new" : "/app";
+          });
       }
       call.catch(function (err) { $("auth-error").textContent = err.message; }).then(function () { b.disabled = false; });
     });
