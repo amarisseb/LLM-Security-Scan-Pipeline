@@ -1,7 +1,6 @@
 # Only the web app and its engine go into the image.
 *
-!requirements.txt
-!constraints.txt
+!requirements.lock
 !arisec/
 !tools/arisec_admin.py
 arisec/**/__pycache__
