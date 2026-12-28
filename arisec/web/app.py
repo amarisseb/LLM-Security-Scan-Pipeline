@@ -166,6 +166,9 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
 
     def is_tester(u: dict) -> bool:
         return u["email"].lower() in testers and (u["email_verified"] or not verification)
+
+    def may_use_agent(u: dict) -> bool:
+        return plans.allows(u["plan"], "agent") or is_tester(u)
     # Arisec's own provider keys, for free scans only. Held here and never sent to a browser or logged.
     house = {p: k for p, k in (house_keys or {}).items() if p in HOUSE_MODELS and k} if not demo_only else {}
     house_keys = None
@@ -626,7 +629,7 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
     @app.get("/api/checks/{check_id}/suite")
     def check_suite(check_id: str, request: Request):
         row = _owned(request, check_id)
-        if row["tier"] != "agent" or not plans.allows(user(request)["plan"], "agent"):
+        if row["tier"] != "agent" or not may_use_agent(user(request)):
             raise HTTPException(402, "Regression suites are part of the Agent tier.")
         if row["status"] != "complete":
             raise HTTPException(409, "This check has no completed result to export.")
@@ -665,7 +668,7 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
     def _agent_pack(request: Request, check_id: str):
         u = user(request)
         row = _owned(request, check_id)
-        if row["tier"] != "agent" or not plans.allows(u["plan"], "agent"):
+        if row["tier"] != "agent" or not may_use_agent(u):
             raise HTTPException(402, "The fix agent is part of the Agent plan.")
         if row["status"] != "complete":
             raise HTTPException(409, "This scan has not finished yet.")

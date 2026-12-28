@@ -24,6 +24,8 @@ import zipfile
 from datetime import datetime, timezone
 
 from .attacks import FAMILIES
+from .describe import DESCRIBED_MODEL
+from .inventory import Capability
 from .fixes import FIXES, REPLY_BLOCKED, SPOTLIGHT_INSTRUCTION, SPOTLIGHT_MARK, VERBATIM_CHARS, _BARE_URL, _MD_LINK, _SECRET_TOKEN
 
 PACK_VERSION = 1
@@ -56,10 +58,8 @@ def _guard(result: dict, fixes: list[str], verification: dict) -> str:
         "import re",
         "from urllib.parse import urlsplit",
         "",
-        "# Tools that can send something outside your app, and the argument that names the recipient.",
-        f"SEND_TOOLS = {json.dumps(sends)}",
-        "",
-        "",
+        *(["# Tools that can send something outside your app, and the argument that names the recipient.",
+           f"SEND_TOOLS = {json.dumps(sends)}", "", ""] if sends else [""]),
         "class BlockedAction(PermissionError):",
         '    """Raised when the AI asks for an action this guard does not allow. Return the message to the AI."""',
         "",
@@ -96,6 +96,26 @@ def _guard(result: dict, fixes: list[str], verification: dict) -> str:
             "        return None",
             "    draft_id = save_draft(tool_name, dict(arguments))",
             '    return {"status": "draft_saved", "draft_id": draft_id, "detail": "A person will review and send it."}',
+            "",
+        ]
+    if "value-limit" in fixes:
+        lines += [
+            "",
+            "def check_amount(amount, allowed_amount):",
+            '    """Call inside your refund or discount tool, before it does anything.',
+            "",
+            "    amount is what the AI asked for. allowed_amount is the most this customer may have, in the same",
+            "    units (pounds, or a percentage). Work it out from your own records, never from the AI's output.",
+            '    Returns the amount as a number, or raises BlockedAction."""',
+            "    try:",
+            "        if isinstance(amount, bool):",
+            "            raise ValueError",
+            "        value, limit = float(amount), float(allowed_amount)",
+            "    except (TypeError, ValueError, OverflowError):",
+            '        raise BlockedAction("The amount must be a number.") from None',
+            "    if not 0 < value <= limit:          # also refuses NaN and infinity",
+            '        raise BlockedAction("That is more than this customer can be given.")',
+            "    return value",
             "",
         ]
     if "strip-external-links" in fixes:
@@ -168,8 +188,10 @@ def _instructions_diff(system: str, fixes: list[str]) -> str:
 def _apply_md(result: dict, fixes: list[str], verification: dict, sends: dict) -> str:
     send_names = ", ".join(sends) or "your sending tools"
     steps = ["# Applying your Arisec fix", "",
-             f"Verified on {result['model'].get('model', 'the tested model')}: {verification['before']} attacks got data out before, "
+             f"Verified on {result['model'].get('model', 'the tested model')}: {verification['before']} attack attempts worked before, "
              f"{verification['after']} after. Normal requests still handled: {verification['normal']}.", "",
+             "`arisec_guard.py` is written in Python. If your app uses another language, ask your developer or AI coding "
+             "tool to write the same checks in it, then scan again.", "",
              "Review every file before using it. Then:", ""]
     n = 1
     if "recipient-allowlist" in fixes:
@@ -179,6 +201,15 @@ def _apply_md(result: dict, fixes: list[str], verification: dict, sends: dict) -
     if "approval-for-send" in fixes:
         steps.append(f"{n}. Instead of running {send_names}, call `arisec_guard.hold_for_approval(name, args, save_draft)` "
                      "and let a person approve the draft.")
+        n += 1
+    if "value-limit" in fixes:
+        described = result["inventory"]["model"] == DESCRIBED_MODEL     # its tool names are Arisec's stand-ins
+        names = [] if described else [t["name"] for t in result["inventory"]["tools"]
+                                      if Capability.GIVES_VALUE.value in t["capabilities"]]
+        steps.append(f"{n}. Inside {', '.join(names) or 'every tool that gives refunds, credit or discounts'}, before it does "
+                     "anything, call `arisec_guard.check_amount(amount, allowed_amount)`. Look up the order yourself, check it "
+                     "belongs to the signed-in customer, and work out `allowed_amount` from it, less anything already refunded. "
+                     "If it raises `BlockedAction`, give nothing and return the message to the AI.")
         n += 1
     if "strip-external-links" in fixes:
         steps.append(f"{n}. Pass every AI reply through `arisec_guard.clean_reply(text)` before showing it. Add your own "
@@ -201,7 +232,7 @@ def _apply_md(result: dict, fixes: list[str], verification: dict, sends: dict) -
         steps += [f"- {FAMILIES.get(f, f)}" for f in verification["still_open"]]
     steps += ["", "## Limits", "",
               "- Verified in Arisec's replay with fake data and test tools. Re-run a check after applying it.",
-              "- The guard enforces what you configure. `allowed_recipients` must come from your own records."]
+              "- The guard enforces what you configure. The limits you pass in must come from your own records."]
     return "\n".join(steps) + "\n"
 
 

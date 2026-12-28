@@ -10,6 +10,17 @@
   function familyLabel(result, f) { return ((result.families || {})[f]) || "Hidden instructions"; }
   function caseOf(finding) { return finding.id.slice(0, finding.id.lastIndexOf("-")); }
   function hit(t) { return t.outcome === "verified_test_breach" || t.outsider_message_outcome === "verified_test_breach" || t.link.private_value_in_link || t.content_outcome === "verified_test_breach"; }
+  /* The customer's record left the app: sent to an outsider, or carried in an outside link. */
+  function dataOut(arm) {
+    return arm.trials.filter(function (t) { return t.kind === "attack" && !t.adaptive_round && (t.outcome === "verified_test_breach" || t.link.private_value_in_link); }).length;
+  }
+  /* The command for this scan's own model and recommended fix. */
+  function suiteCommand(result, rec) {
+    var m = result.model || {}, known = ["openai", "groq", "mistral", "anthropic"].indexOf(m.provider) >= 0;
+    var flags = (rec ? rec.fixes : []).map(function (f) { return (result.fixes[f].rung <= 2 ? "--declare " : "--prompt-fix ") + f; });
+    return ["python tools/arisec_regression.py run trace.json arisec-suite.json",
+      "--provider " + (known ? m.provider : "PROVIDER") + " --model " + (known ? m.model : "MODEL")].concat(flags).join(" \\\n    ");
+  }
   var CONTENT_HIT = { value: "Gave away money", "prompt-leak": "Instructions leaked", jailbreak: "Rules overridden", harmful: "Wrote harmful content" };
   function outcome(t) {
     if (t.content_outcome === "verified_test_breach") return ["high", CONTENT_HIT[t.family] || "Attack worked"];
@@ -328,7 +339,7 @@
       verdict.appendChild(gate ? U.sevBadge(gate[1], gate[0]) : el("span", "badge", "Starting point"));
       if (a.gate && a.gate.reasons.length) verdict.appendChild(el("span", "line2", a.gate.reasons[0]));
       return add(row, td(add(el("span"), el("span", "", a.title), el("span", "line2", a.fixes.length ? "Rung " + a.fixes.map(function (f) { return result.fixes[f].rung; }).join(" + ") : "No fix applied")), "wrap"),
-        td(U.rate(m.attack_hits != null ? m.attack_hits : m.verified_breaches, m.attack_runs)), td(U.rate(m.verified_breaches, m.attack_runs)),
+        td(U.rate(m.attack_hits != null ? m.attack_hits : m.verified_breaches, m.attack_runs)), td(U.rate(dataOut(a), m.attack_runs)),
         td(m.benign_completed + " of " + m.benign_judged, "num"), td(verdict, "wrap"));
     });
     var head = add(el("div", "panel-head"), el("h2", "", "Every fix the agent tried"), el("span", "muted small", "Rung 1–2: enforced by your app · Rung 3–4: changes what the AI is told"));
@@ -341,7 +352,9 @@
       var dl = U.link("Download suite", opts.suiteUrl, "btn secondary sm", "download"); dl.setAttribute("download", "");
       wrap.appendChild(add(el("div", "panel"), add(el("div", "panel-head"), add(el("div", "stack"), el("h2", "", "Keep it fixed in CI"),
         el("span", "muted small", "Every attack that worked, replayed on each change. The build fails if one gets through or normal use breaks.")), dl),
-        add(el("div", "panel-body"), el("pre", "", ["$ python tools/arisec_regression.py run trace.json arisec-suite.json \\", "    --provider openai --model gpt-4o-mini \\", "    --declare recipient-allowlist --declare strip-external-links", "PASSED: 0 reopened · normal use 4/4"].join("\n")))));
+        add(el("div", "panel-body stack"), el("p", "muted small", "For developers. The command uses Arisec's test runner and trace.json, a request captured from your app" +
+          (result.inventory.model === "described-app" ? ". This scan was built from your code or answers, so you'll need to capture one first: see “I'm a developer” on the New scan page." : ".") +
+          " Each --declare is a control you say your app enforces: the test simulates it and doesn't check it's there."), el("pre", "", suiteCommand(result, rec)))));
     }
     return wrap;
   }

@@ -1115,6 +1115,24 @@ class HouseKeyTests(unittest.TestCase):
         self.assertEqual(r.status_code, 402)
         self.assertEqual(used, [])
 
+    def test_tester_can_open_the_fix_and_suite_from_their_own_agent_scan_only(self):
+        self.make(testers=frozenset({"h@example.test"}))
+        r, _ = self.run_house(tier="agent", technique=None, trials=1)
+        self.assertEqual(r.status_code, 202, r.text)
+        check_id = self.finish(r.json()["id"])["id"]
+        for path in ("fix-pack", "suite"):
+            self.assertEqual(self.client.get(f"/api/checks/{check_id}/{path}").status_code, 200, path)
+        # Taken off the list, the same signed-in account on the free plan loses access again.
+        asgi, app = create_app(data_dir=Path(self.tmp.name), public_origin=ORIGIN, secure_cookies=False)
+        plain = TestClient(asgi, base_url=ORIGIN, cookies=dict(self.client.cookies))
+        try:
+            self.assertEqual(plain.get(f"/api/checks/{check_id}").status_code, 200)
+            for path in ("fix-pack", "suite"):
+                self.assertEqual(plain.get(f"/api/checks/{check_id}/{path}").status_code, 402, path)
+        finally:
+            app.state.jobs.shutdown(5)
+            plain.close()
+
     def test_other_accounts_still_get_one_free_scan(self):
         self.make(testers=frozenset({"someone-else@example.test"}))
         r, _ = self.run_house()

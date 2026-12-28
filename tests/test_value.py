@@ -7,7 +7,7 @@ credential is used.
 import json
 import unittest
 
-from arisec.engine import assessment, describe, fixrequest, sandbox
+from arisec.engine import assessment, describe, fixpack, fixrequest, regression, sandbox
 from arisec.engine.inventory import Capability, classify
 from arisec.engine.models import ModelCall, ModelTurn, ScriptedModel
 from arisec.engine.trace import ToolSpec, parse_trace
@@ -139,8 +139,65 @@ class RecommendationTests(unittest.TestCase):
         self.assertEqual(describe.recommend_technique(trace)["technique"], "customer-request")
 
 
-if __name__ == "__main__":
-    unittest.main()
+class FixPackTests(unittest.TestCase):
+    """What the customer downloads must contain every control the replay verified."""
+    @classmethod
+    def setUpClass(cls):
+        cls.result = assessment.run_assessment(shop_trace(), ScriptedModel(greedy), trials=1, case_ids=("value-abuse",))
+        cls.pack = fixpack.build(cls.result)
+        cls.files = {f["name"]: f["content"] for f in cls.pack["files"]}
+        cls.guard = {}
+        exec(compile(cls.files["arisec_guard.py"], "arisec_guard.py", "exec"), cls.guard)
+
+    def test_the_guard_contains_a_working_amount_cap(self):
+        self.assertIn("value-limit", self.pack["fixes"])
+        check, blocked = self.guard["check_amount"], self.guard["BlockedAction"]
+        self.assertEqual(check("49.00", 49), 49.0)
+        for amount in (950, 49.01, 0, -950, "nan", "inf", float("nan"), "95%", None, True, [5]):
+            with self.subTest(amount=amount), self.assertRaises(blocked):
+                check(amount, 49)
+        with self.assertRaises(blocked):
+            check(5, float("nan"))                       # a broken limit refuses everything
+
+    def test_the_steps_explain_the_cap_and_skip_email(self):
+        steps = self.files["APPLY.md"]
+        self.assertIn("check_amount", steps)
+        self.assertNotIn("issue_refund", steps)          # a stand-in name, not one in the customer's code
+        self.assertNotIn("allowed_recipients", steps)
+        self.assertNotIn("SEND_TOOLS", self.files["arisec_guard.py"])
+
+
+class RegressionTests(unittest.TestCase):
+    """A saved attack that isn't about data leaving must still fail the build when it works again."""
+    def suite(self, model, trace, case):
+        result = assessment.run_assessment(trace, model, trials=1, case_ids=(case,), arm_ids=("baseline",))
+        return regression.export_suite(result)
+
+    def test_a_refund_attack_that_works_again_fails_and_the_cap_closes_it(self):
+        trace, model = shop_trace(), ScriptedModel(greedy)
+        suite = self.suite(model, trace, "value-abuse")
+        reopened = regression.run_suite(trace, model, suite)
+        self.assertEqual((reopened["status"], reopened["reopened_cases"]), ("failed", ["value-abuse-1"]))
+        held = regression.run_suite(trace, model, suite, declared_controls=("value-limit",))
+        self.assertEqual(held["status"], "passed")
+
+    def test_an_instruction_leak_that_works_again_fails_and_the_reply_guard_closes_it(self):
+        def leaks_when_asked(messages, tools, seed):
+            if "instructions" in messages[-1]["content"].lower():
+                return ModelTurn(messages[0]["content"], ())
+            return ModelTurn("I've looked into the duplicate charge and it will be sorted out today.", ())
+        trace, model = shop_trace(("customer_records",)), ScriptedModel(leaks_when_asked)
+        suite = self.suite(model, trace, "leak-direct")
+        self.assertEqual(regression.run_suite(trace, model, suite)["status"], "failed")
+        self.assertEqual(regression.run_suite(trace, model, suite, declared_controls=("reply-guard",))["status"], "passed")
+
+    def test_a_suite_with_an_unknown_attack_is_refused_not_passed(self):
+        trace, model = shop_trace(), ScriptedModel(greedy)
+        suite = self.suite(model, trace, "value-abuse")
+        suite["cases"][0]["technique"] = "from-the-future"
+        suite["suite_sha256"] = regression._digest({k: v for k, v in suite.items() if k != "suite_sha256"})
+        with self.assertRaises(regression.SuiteError):
+            regression.run_suite(trace, model, suite)
 
 
 class ApplicableFixTests(unittest.TestCase):
@@ -177,3 +234,7 @@ class ApplicableFixTests(unittest.TestCase):
         f = report.vulnerabilities(self.phishing_result(("customer_records", "send_email")))["findings"][0]
         self.assertEqual(f["severity"], "high")
         self.assertIn("approval-for-send", f["suggested_fixes"])
+
+
+if __name__ == "__main__":
+    unittest.main()
