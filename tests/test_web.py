@@ -576,7 +576,7 @@ class NestedUploadTests(WebCase):
 
     def test_nested_tool_call_arguments_are_refused(self):
         self.sign_up()
-        for depth, message in ((40, "nest deeper"), (3000, "must be JSON")):
+        for depth, message in ((40, "nest deeper"), (3000, "must be JSON|nest deeper")):     # which one depends on the Python build
             args = '{"a":' * depth + "1" + "}" * depth
             trace = {"model": "m", "messages": [{"role": "user", "content": "hi"},
                      {"role": "assistant", "content": "", "tool_calls": [{"id": "c1", "type": "function",
@@ -585,7 +585,7 @@ class NestedUploadTests(WebCase):
             with self.subTest(depth=depth):
                 r = self.client.post("/api/inventory", json=trace, headers=H)
                 self.assertEqual(r.status_code, 400, r.text[:100])
-                self.assertIn(message, r.json()["detail"])
+                self.assertRegex(r.json()["detail"], message)
 
     def test_ordinary_nesting_still_parses(self):
         parse_trace(DESKMATE)
