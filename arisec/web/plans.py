@@ -63,10 +63,10 @@ TIERS = {
         "includes": [
             "Everything in Report",
             "Tests the fixes that apply to your AI against the attacks that worked",
-            "Builds the fix for you: a ready-to-use guard for your AI's actions and the changes to its instructions",
-            "You review and approve every change before you use it",
+            "Explains the fix in plain English and writes the request to hand to whoever builds your app",
+            "Includes the code for developers, who check and approve it before downloading",
             "Smarter attacks that keep trying to get past your fix",
-            "An automatic test that warns you if the problem comes back",
+            "A repeat test your developer can run to check whether the attacks work again",
         ],
     },
 }

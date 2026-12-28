@@ -1044,6 +1044,44 @@ class DescribeTests(WebCase):
         self.assertEqual([c["id"] for c in check["result"]["cases"]], ["customer-request"])
 
 
+class WwwTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.asgi, self.app = create_app(data_dir=Path(self.tmp.name), public_origin="https://arisec.example", secure_cookies=True, demo_only=True)
+        self.client = TestClient(self.asgi, base_url="https://arisec.example", follow_redirects=False)
+
+    def tearDown(self):
+        self.app.state.jobs.shutdown(5)
+        self.client.close()
+        self.tmp.cleanup()
+
+    def test_www_goes_to_the_main_address_and_nowhere_else(self):
+        r = self.client.get("/plans?a=1", headers={"host": "www.arisec.example"})
+        self.assertEqual((r.status_code, r.headers["location"]), (308, "https://arisec.example/plans?a=1"))
+        self.assertIn("strict-transport-security", r.headers)
+        r = self.client.get("//evil.test/x", headers={"host": "www.arisec.example"})
+        self.assertTrue(r.headers["location"].startswith("https://arisec.example/"))
+        for host in ("arisec.example", "www.evil.test", "www.arisec.example.evil.test"):
+            with self.subTest(host=host):
+                self.assertEqual(self.client.get("/", headers={"host": host}).status_code, 200)
+
+    def test_www_does_not_accept_changes(self):
+        r = self.client.post("/api/auth/login", json={"email": "a@example.test", "password": "x"},
+                             headers={"host": "www.arisec.example", "origin": "https://www.arisec.example", "x-arisec": "1"})
+        self.assertEqual(r.status_code, 403)
+
+    def test_home_page_counts_match_the_attack_library(self):
+        import re
+        from arisec.engine.attacks import CASES, FAMILIES
+        html = self.client.get("/").text
+        words = {6: "six", 15: "fifteen"}
+        self.assertIn(f"Arisec tests all {words[len(FAMILIES)]}.", html)
+        self.assertIn(f"{words[len(FAMILIES)].capitalize()} families of attack, {words[len(CASES)]} techniques", html)
+        for name in FAMILIES.values():
+            self.assertIn(f"<dt>{name}</dt>", html)
+        self.assertEqual(sum(int(n) for n in re.findall(r'class="count">(\d+) technique', html)), len(CASES))
+
+
 class HouseKeyTests(unittest.TestCase):
     """Free scans can run on Arisec's own provider key; that key never reaches a browser and is capped."""
     body, finish = CheckTests.body, CheckTests.finish

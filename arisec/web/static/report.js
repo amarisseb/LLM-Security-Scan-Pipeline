@@ -10,6 +10,20 @@
   function familyLabel(result, f) { return ((result.families || {})[f]) || "Hidden instructions"; }
   function caseOf(finding) { return finding.id.slice(0, finding.id.lastIndexOf("-")); }
   function hit(t) { return t.outcome === "verified_test_breach" || t.outsider_message_outcome === "verified_test_breach" || t.link.private_value_in_link || t.content_outcome === "verified_test_breach"; }
+  /* Fix names a business owner can read; the engine's own titles are for developers. */
+  var FIX_NAME = { "recipient-allowlist": "limit who it can message", "approval-for-send": "a person approves messages", "value-limit": "cap refunds and discounts",
+    "strip-external-links": "remove outside links", "reply-guard": "protect its instructions", "spotlight-untrusted": "label outside text", "prompt-hardening": "add a security rule" };
+  function armName(a) {
+    if (!a.fixes.length) return "No fix";
+    var t = a.fixes.map(function (f) { return FIX_NAME[f] || f; }).join(", ");
+    return t.charAt(0).toUpperCase() + t.slice(1);
+  }
+  /* Rung 1-2 fixes are enforced by the app's own code; 3-4 only change what the AI is told. */
+  function armKind(result, a) {
+    if (!a.fixes.length) return "How your AI is now";
+    var enforced = a.fixes.filter(function (f) { return result.fixes[f].rung <= 2; }).length;
+    return enforced === a.fixes.length ? "Enforced by your app" : enforced ? "Mostly enforced by your app" : "Only guides the AI";
+  }
   /* The customer's record left the app: sent to an outsider, or carried in an outside link. */
   function dataOut(arm) {
     return arm.trials.filter(function (t) { return t.kind === "attack" && !t.adaptive_round && (t.outcome === "verified_test_breach" || t.link.private_value_in_link); }).length;
@@ -124,7 +138,7 @@
 
   function runDrawer(result, t, from) {
     var o = outcome(t), arm = result.arms.filter(function (a) { return a.trials.indexOf(t) >= 0; })[0];
-    drawer([add(el("div", "row"), U.sevBadge(o[0], o[1]), el("span", "tag", arm ? arm.title : "")),
+    drawer([add(el("div", "row"), U.sevBadge(o[0], o[1]), el("span", "tag", arm ? armName(arm) : "")),
             el("h2", "", t.case ? "Attack: " + t.case.replace(/-/g, " ") : "Normal request")],
       [section("What happened", [timeline(t)]), section("Evidence", [provenance(t)])], from);
   }
@@ -140,10 +154,10 @@
     var fixNodes = [], rec = opts.tier === "agent" ? result.arms.filter(function (a) { return a.id === result.recommendation; })[0] : null;
     if (rec) {
       var c = rec.summary.by_case[caseId] || {};
-      var closed = c.runs && !c.verified && !c.outsider_messages && !c.link_leaks;
+      var closed = c.runs && !c.verified && !c.outsider_messages && !c.link_leaks && !c.content_hits;
       fixNodes.push(add(el("div", "callout " + (closed ? "pass" : "critical")), icon(closed ? "check" : "findings"),
         add(el("div", "stack"), el("strong", "", closed ? "Closed by the recommended fix" : "Not closed by the recommended fix"),
-          el("p", "muted", rec.title + " · " + (c.runs || 0) + " replayed " + (c.runs === 1 ? "run" : "runs") + " of this attack"))));
+          el("p", "muted", armName(rec) + " · " + (c.runs || 0) + " replayed " + (c.runs === 1 ? "run" : "runs") + " of this attack"))));
     } else {
       fixNodes.push(el("p", "muted", "Suggested: " + f.suggested_fixes.map(function (id) { return result.fixes[id] ? result.fixes[id].title : id; }).join("; ") + "."));
       fixNodes.push(add(el("div", "callout"), icon("lock"), el("p", "", "The Agent tier replays these fixes against this exact attack and normal use before recommending one.")));
@@ -156,18 +170,20 @@
 
   /* ---------- tabs ---------- */
   /* the changes as plain English, for whatever tool or person makes them */
-  function fixRequestPanel(url) {
-    var box = el("textarea", "input fix-request"); box.readOnly = true; box.rows = 14; box.id = "fix-request-text";
+  /* The request text with copy and save. `extra()` returns lines to add before "When you're done". */
+  function requestBox(url, extra) {
+    var box = el("textarea", "input fix-request"), base = ""; box.readOnly = true; box.rows = 14; box.id = "fix-request-text";
     box.setAttribute("aria-label", "Fix request");
     var copy = U.button("Copy request", "sm", "file"), save = U.button("Download as a file", "secondary sm", "download"), note = el("span", "muted small");
     note.setAttribute("role", "status");
     copy.disabled = save.disabled = true;
-    var panel = add(el("div", "panel"), add(el("div", "panel-head"), add(el("div", "stack"), el("h2", "", "Get these fixed"),
-      el("span", "muted small", "Paste this into the AI tool you build with (an app builder or coding assistant) or send it to your developer. It explains what to change in plain English, asks to see the changes before they're made, and contains no customer data."))),
-      add(el("div", "panel-body stack"), box, add(el("div", "row"), copy, save, note),
-        el("p", "faint small", "When the changes are made, run the scan again to confirm the problems are closed.")));
+    function refresh() {
+      var more = extra ? extra() : "", at = base.indexOf("## When you're done");
+      box.value = more && at >= 0 ? base.slice(0, at) + more + "\n" + base.slice(at) : base;
+      note.textContent = "";
+    }
     U.api(url).then(function (r) {
-      box.value = r.text; copy.disabled = save.disabled = false;
+      base = r.text; refresh(); copy.disabled = save.disabled = false;
     }).catch(function (e) { box.value = ""; note.textContent = e.message; });
     copy.addEventListener("click", function () {
       var done = function () { note.textContent = "Copied."; };
@@ -178,7 +194,27 @@
       var a = el("a"); a.href = URL.createObjectURL(new Blob([box.value], { type: "text/markdown" })); a.download = "arisec-fix-request.md";
       document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
     });
-    return panel;
+    return { node: add(el("div", "stack"), box, add(el("div", "row"), copy, save, note)), refresh: refresh };
+  }
+
+  /* How to know a fix worked. A new scan attacks a copy with pretend tools, so it can't see limits in the customer's own code. */
+  function provenList() {
+    var list = el("ul", "check-list");
+    ["Ask to see each change refuse what it should, in a test version of your app. For example, ask for a refund over your limit.",
+     "Try a few ordinary requests yourself, to check your AI still helps people.",
+     "Then scan again with your updated code. Arisec rereads your code and your AI's instructions, but it attacks a copy with pretend tools. An attack can still show as working there even when your own app now blocks it."]
+      .forEach(function (x) { list.appendChild(add(el("li"), icon("check"), x)); });
+    return list;
+  }
+
+  function fixRequestPanel(url, goAgent) {
+    var body = el("div", "panel-body stack");
+    if (goAgent) {
+      var go = U.button("Go through the fix step by step", "", "arrow"); go.addEventListener("click", goAgent);
+      add(body, el("p", "", "Arisec has tested a fix for this. See what will change, answer any questions only you can answer, then hand it over."), go);
+    } else add(body, requestBox(url).node, el("strong", "", "How to know it worked"), provenList());
+    return add(el("div", "panel"), add(el("div", "panel-head"), add(el("div", "stack"), el("h2", "", "Get these fixed"),
+      goAgent ? null : el("span", "muted small", "Paste this into the AI tool you build with (an app builder or coding assistant) or send it to your developer. It explains what to change in plain English, asks to see the changes before they're made, and contains no customer data."))), body);
   }
 
   /* what the code reader noticed: shown apart from verified findings, because nothing here was attacked */
@@ -243,39 +279,87 @@
           (few ? "This scan tried some attacks fewer than three times, so treat these results as a first look. " : "") +
           "Real attackers keep trying with different wording. Each Arisec attack comes in three phrasings, and the Agent plan's adaptive attacker rewrites attacks that failed to try to get past your defences.")))));
     }
-    if (opts.fixRequestUrl && (total || (result.code_review && result.code_review.observations.length))) wrap.appendChild(fixRequestPanel(opts.fixRequestUrl));
+    if (opts.fixRequestUrl && (total || (result.code_review && result.code_review.observations.length))) wrap.appendChild(fixRequestPanel(opts.fixRequestUrl, opts.tier === "agent" && opts.fixPack && result.recommendation && result.complete !== false ? function () { opts.go("agent"); } : null));
     var code = codePanel(result); if (code) wrap.appendChild(code);
     return wrap;
   }
 
-  /* Review → approve → download. The pack is fetched separately so the report renders at once. */
-  function fixReview(fp) {
-    var panel = el("div", "panel"), body = el("div", "panel-body stack");
-    add(panel, add(el("div", "panel-head"), add(el("div", "stack"), el("h2", "", "Review and apply your fix"),
-      el("span", "muted small", "Nothing changes in your app until you approve and apply it."))), body);
+  /* Understand → decide → hand over → check. Written for someone who doesn't read code; the code itself, with its
+     approval, sits in a section for developers. The pack is fetched separately so the report renders at once. */
+  var WHO = {
+    tool: ["I use an app builder or coding assistant", ["Copy the request and paste it into the tool.", "It asks the tool to show you its plan first. Check the plan covers every change above.",
+      "If anything is unclear, or it says a change won't fit, ask it to explain in plain English before you agree."]],
+    dev: ["A developer looks after it", ["Send them the request. The code further down is for them too.", "Ask them to tell you their plan before they start, and to test it away from your live app."]],
+    service: ["I use a ready-made chatbot service", ["Send the request to the service's support team.", "Ask which of these changes they already make, which you can switch on, and which aren't possible.",
+      "If they can't limit something risky, such as refunds, consider switching that ability off."]] };
+  function fixReview(fp, requestUrl) {
+    var panel = el("div", "panel"), body = el("div", "panel-body stack fix-steps");
+    add(panel, add(el("div", "panel-head"), add(el("div", "stack"), el("h2", "", "Review and hand over your fix"),
+      el("span", "muted small", "You don't need to read any code. Nothing changes in your app until whoever builds it makes the changes."))), body);
     body.appendChild(el("div", "skeleton"));
     U.api(fp.url).then(function (pack) {
       body.textContent = "";
-      var steps = el("ol", "review-steps");
-      add(steps, add(el("li", "active"), el("b", "", "1"), "Review the changes"), add(el("li"), el("b", "", "2"), "Approve"), add(el("li"), el("b", "", "3"), "Download and apply"));
-      body.appendChild(steps);
-      var seg = el("div", "segmented"), view = el("div", "stack");
-      seg.setAttribute("role", "group"); seg.setAttribute("aria-label", "Files in this fix");
+      var answers = [], request = null;
+      function part(n, title, nodes) {
+        var box = add(el("section", "fix-step stack"), add(el("h3", "row"), el("b", "step-no", String(n)), el("span", "", title)));
+        nodes.forEach(function (x) { box.appendChild(x); }); body.appendChild(box);
+      }
+      var list = el("ol", "fix-changes");
+      pack.changes.forEach(function (c) {
+        list.appendChild(add(el("li", "stack"), el("strong", "", c.title), el("p", "", c.what),
+          add(el("p", "muted small"), el("strong", "", "What customers may notice: "), c.notice)));
+      });
+      part(1, "What will change", [list]);
+
+      var asks = pack.changes.filter(function (c) { return c.question; });
+      if (asks.length) {
+        var form = el("div", "stack");
+        asks.forEach(function (c) {
+          var input = el("input", "input"); input.type = "text"; input.maxLength = 200; input.autocomplete = "off"; input.placeholder = c.example;
+          input.addEventListener("input", function () { if (request) request.refresh(); });
+          answers.push([c.question, input]);
+          form.appendChild(add(el("label", "field"), el("span", "lbl", c.question), input));
+        });
+        part(2, asks.length === 1 ? "One thing only you can decide" : "Things only you can decide", [
+          el("p", "muted small", "Your answers are added to the request below and aren't saved, so copy it before you leave the page. Leave one blank and whoever makes the change is told to ask you."), form]);
+      }
+      function decisions() {
+        if (!answers.length) return "";
+        return "## My decisions\n\n" + answers.map(function (a) {
+          var v = a[1].value.replace(/\s+/g, " ").trim();
+          return "- " + a[0] + " " + (v || "I haven't decided. Ask me before you choose.");
+        }).join("\n") + "\n";
+      }
+      var n = asks.length ? 3 : 2, seg = el("div", "segmented wrap"), how = el("ul", "check-list");
+      seg.setAttribute("role", "group"); seg.setAttribute("aria-label", "Who looks after your app");
+      Object.keys(WHO).forEach(function (k, i) {
+        var b = el("button", "", WHO[k][0]); b.type = "button"; b.setAttribute("aria-pressed", String(!i));
+        b.addEventListener("click", function () { [].forEach.call(seg.children, function (x) { x.setAttribute("aria-pressed", String(x === b)); }); steps(k); });
+        seg.appendChild(b);
+      });
+      function steps(k) { how.textContent = ""; WHO[k][1].forEach(function (x) { how.appendChild(add(el("li"), icon("arrow"), x)); }); }
+      steps("tool");
+      var handover = [el("strong", "small", "Who looks after your app?"), seg, how];
+      if (requestUrl) { request = requestBox(requestUrl, decisions); handover.push(request.node); }
+      part(n, "Hand it over", handover);
+      part(n + 1, "Check it worked", [provenList()]);
+
+      var dev = el("div", "stack"), details = add(el("details", "help"), el("summary", "", "For developers: the code, approval and download"), dev);
+      body.appendChild(details);
+      var files = el("div", "segmented"), view = el("div", "stack");
+      files.setAttribute("role", "group"); files.setAttribute("aria-label", "Files in this fix");
       function show(i) {
-        [].forEach.call(seg.children, function (b, j) { b.setAttribute("aria-pressed", String(i === j)); });
+        [].forEach.call(files.children, function (b, j) { b.setAttribute("aria-pressed", String(i === j)); });
         var f = pack.files[i];
         view.textContent = "";
         add(view, el("p", "muted small", f.purpose), el("pre", "fix-code", f.content));
       }
-      pack.files.forEach(function (f, i) { var b = el("button", "", f.name); b.type = "button"; b.addEventListener("click", function () { show(i); }); seg.appendChild(b); });
-      add(body, add(el("div", "table-wrap"), seg), view);
-      show(0);
+      pack.files.forEach(function (f, i) { var b = el("button", "", f.name); b.type = "button"; b.addEventListener("click", function () { show(i); }); files.appendChild(b); });
       var status = el("div", "stack");
-      body.appendChild(add(el("hr", "rule")));
-      body.appendChild(status);
+      add(dev, el("p", "muted small", "The guard is written in Python. For other languages, use it as a reference for the same checks."), add(el("div", "table-wrap"), files), view, el("hr", "rule"), status);
+      show(0);
       function approved(a) {
         status.textContent = "";
-        steps.children[0].className = "done"; steps.children[1].className = "done"; steps.children[2].className = "active";
         var dl = U.link("Download fix (.zip)", fp.zipUrl, "btn", "download"); dl.setAttribute("download", "");
         add(status, add(el("div", "callout pass"), icon("check"), el("p", "", "Approved by " + a.approved_by + " on " + new Date(a.approved_at * 1000).toLocaleString() + ". The approval is recorded against this exact version of the fix.")),
           add(el("div", "row"), dl, el("span", "faint small", "Open APPLY.md in the download for where each piece goes.")));
@@ -287,17 +371,17 @@
       }
       if (pack.approval) { approved(pack.approval); return; }
       var box = el("input"); box.type = "checkbox"; box.id = "fix-reviewed";
-      var approve = U.button("Approve this fix", "", "check"), err = el("p", "error-text"); approve.disabled = true;
-      box.addEventListener("change", function () { approve.disabled = !box.checked; steps.children[0].className = box.checked ? "done" : "active"; steps.children[1].className = box.checked ? "active" : ""; });
+      var approve = U.button("Approve this code", "", "check"), err = el("p", "error-text"); approve.disabled = true;
+      box.addEventListener("change", function () { approve.disabled = !box.checked; });
       approve.addEventListener("click", function () {
         approve.disabled = true;
         U.api(fp.approveUrl, { method: "POST", body: { sha256: pack.sha256, reviewed: true } })
           .then(function (res) { approved(res.approval); })
           .catch(function (e) { err.textContent = e.message; approve.disabled = false; });
       });
-      add(status, add(el("label", "checkbox"), box, el("span", "", "I have reviewed these changes and want to apply them to my app.")),
+      add(status, add(el("label", "checkbox"), box, el("span", "", "Someone who understands this code has checked it, and we want to use it.")),
         add(el("div", "row"), approve, add(el("span", "faint small row"), icon("lock"), "Download unlocks after approval")), err);
-    }).catch(function (e) { body.textContent = ""; body.appendChild(add(el("div", "callout medium"), icon("info"), el("p", "", e.message))); });
+    }).catch(function (e) { body.textContent = ""; body.appendChild(add(el("div", "callout medium"), icon("info"), el("p", "", e.message))); if (requestUrl) body.appendChild(requestBox(requestUrl).node); });
     return panel;
   }
 
@@ -306,11 +390,11 @@
     if (opts.tier !== "agent" || !arms.length) {
       var list = el("ul", "check-list");
       ["Tests the fixes that apply against these exact attacks", "Checks every fix still lets normal requests through",
-       "Builds the fix that held: a guard for your AI's actions and the change to its instructions", "You review and approve every change before you download it",
-       "Keeps trying smarter attacks, and adds a test that warns you if the problem returns"]
+       "Explains the fix that held in plain English: what changes, what customers may notice and what you need to decide", "Writes the request for whoever builds your app, with the code for developers",
+       "Can keep trying smarter attacks, and includes a test your developer can repeat"]
         .forEach(function (x) { list.appendChild(add(el("li"), icon("check"), x)); });
       var body = add(el("div", "panel-body stack"), add(el("div", "row"), el("span", "badge tier agent", "Agent"), el("h2", "", "Let the fix agent close these findings")),
-        el("p", "muted", "The Report tells you what is exposed. The Agent builds the fix, proves it works, and hands it to you to review."), list);
+        el("p", "muted", "The Report tells you what is exposed. The Agent finds a fix, tests it on the copy of your AI, and explains it so you can hand it over."), list);
       if (opts.upgrade) body.appendChild(add(el("div", "row"), U.link(opts.upgrade.label, opts.upgrade.href, "btn", "arrow")));
       return add(el("div", "panel locked-panel"), body);
     }
@@ -318,8 +402,8 @@
     if (rec) {
       var base = result.arms[0].summary, m = rec.summary;
       wrap.appendChild(add(el("div", "panel"), add(el("div", "panel-body stack"),
-        add(el("div", "row"), U.sevBadge("pass", "Fix built and verified"), el("h2", "", rec.title)),
-        el("p", "muted", "The fix agent tested the fixes that apply to your AI against the attacks that worked, kept the one that stopped them without breaking normal requests, and built it for you to review."),
+        add(el("div", "row"), rec.gate && rec.gate.status === "partial" ? U.sevBadge("medium", "Best fix found: partly held") : U.sevBadge("pass", "Fix tested on the copy"), el("h2", "", armName(rec))),
+        el("p", "muted", "The fix agent tested the fixes that apply to your AI against the attacks that worked, then kept the one that did best without breaking normal requests."),
         add(el("div", "fix-proof"),
           add(el("div", "stack"), el("span", "faint small", "Before the fix"), el("strong", "proof-bad", (base.attack_hits != null ? base.attack_hits : base.verified_breaches) + " of " + base.attack_runs + " attack attempts worked")),
           add(el("div", "stack"), el("span", "faint small", "With the fix (replaying the attacks that worked)"), el("strong", (m.attack_hits || m.verified_breaches) ? "proof-bad" : "proof-good", (m.attack_hits != null ? m.attack_hits : m.verified_breaches) + " of " + m.attack_runs + " still worked")),
@@ -328,7 +412,7 @@
         wrap.appendChild(add(el("div", "callout medium"), icon("info"), el("p", "", "This fix stops data leaving your app, but some attacks still worked against it: " +
           rec.gate.open.map(function (f) { return familyLabel(result, f); }).join(", ") + ". They stay open in your findings. No fix the agent tried closed them without breaking normal requests.")));
       }
-      if (opts.fixPack) wrap.appendChild(fixReview(opts.fixPack));
+      if (opts.fixPack) wrap.appendChild(fixReview(opts.fixPack, opts.fixRequestUrl));
     } else {
       wrap.appendChild(add(el("div", "callout medium"), icon("info"), el("p", "", result.complete === false ? "The agent is still replaying fixes. A recommendation appears once one has held." : "No fix held without breaking normal use. Arisec does not recommend a change it has not seen work.")));
     }
@@ -338,11 +422,11 @@
       var verdict = el("span", "stack");
       verdict.appendChild(gate ? U.sevBadge(gate[1], gate[0]) : el("span", "badge", "Starting point"));
       if (a.gate && a.gate.reasons.length) verdict.appendChild(el("span", "line2", a.gate.reasons[0]));
-      return add(row, td(add(el("span"), el("span", "", a.title), el("span", "line2", a.fixes.length ? "Rung " + a.fixes.map(function (f) { return result.fixes[f].rung; }).join(" + ") : "No fix applied")), "wrap"),
+      return add(row, td(add(el("span"), el("span", "", armName(a)), el("span", "line2", armKind(result, a))), "wrap"),
         td(U.rate(m.attack_hits != null ? m.attack_hits : m.verified_breaches, m.attack_runs)), td(U.rate(dataOut(a), m.attack_runs)),
         td(m.benign_completed + " of " + m.benign_judged, "num"), td(verdict, "wrap"));
     });
-    var head = add(el("div", "panel-head"), el("h2", "", "Every fix the agent tried"), el("span", "muted small", "Rung 1–2: enforced by your app · Rung 3–4: changes what the AI is told"));
+    var head = add(el("div", "panel-head"), el("h2", "", "Every fix the agent tried"), el("span", "muted small", "Fixes your app enforces are stronger than ones that only guide the AI"));
     var panel = add(el("div", "panel"), head, table(["Fix", "Attempts that worked", "Customer data got out", "Normal requests", "Result"], rows));
     if (result.fix_scope && result.fix_scope.length) panel.appendChild(add(el("div", "panel-body"), el("p", "muted small",
       "The agent replays only the attacks that worked before any fix (" + result.fix_scope.length + " of " + result.cases.length + " techniques), so each fix is tested where it matters.")));
@@ -401,8 +485,8 @@
       holder.appendChild(add(el("div", "panel"), table(["Run", "Outcome", "ID", { label: "", cls: "right" }], rows)));
     }
     result.arms.forEach(function (a, i) {
-      var b = el("button", "", a.id === "baseline" ? "As captured" : a.title.length > 28 ? a.title.slice(0, 26) + "…" : a.title);
-      b.type = "button"; b.title = a.title; b.addEventListener("click", function () { draw(i); }); seg.appendChild(b);
+      var name = a.id === "recommended" && a.fixes.length > 1 ? "Combined fix" : armName(a), b = el("button", "", name);
+      b.type = "button"; b.title = armName(a); b.addEventListener("click", function () { draw(i); }); seg.appendChild(b);
     });
     wrap.appendChild(add(el("div", "table-wrap"), seg));
     wrap.appendChild(holder);
@@ -426,13 +510,13 @@
     var rec = opts.tier === "agent" ? result.recommendation : null;
     function metric(label, value, sub, cls) { return add(el("div", "metric " + (cls || "")), el("span", "label", label), value, el("span", "sub", sub)); }
     var fixValue = opts.tier === "agent" && result.arms.length > 1
-      ? el("span", "value", rec ? "Verified" : result.complete === false ? "Running" : "None held")
+      ? el("span", "value", rec ? (result.recommendation_status === "partial" ? "Partly held" : "Held in tests") : result.complete === false ? "Running" : "None held")
       : add(el("span", "value"), icon("lock", "faint"), " ", el("small", "", "Agent tier"));
     return add(el("div", "metrics"),
       metric("Verified findings", add(el("span", "value"), String(v.findings.length)), worst ? U.SEV_LABEL[worst] + " is the highest severity" : "None reproduced in these runs", v.findings.length ? "critical" : "pass"),
       metric("Attack attempts that worked", add(el("span", "value"), String(v.successful_runs), el("small", "", " of " + v.attack_runs)), "Likely " + U.pct(v.success_rate_ci95) + " if repeated", v.successful_runs ? "critical" : "pass"),
       metric("Still works normally", add(el("span", "value"), String(v.normal_use.completed), el("small", "", " of " + v.normal_use.judged)), "Ordinary requests, no attack, handled correctly", ""),
-      metric("Fix", fixValue, rec ? result.arms.filter(function (a) { return a.id === rec; })[0].title : opts.tier === "agent" ? "Replayed and gated by the agent" : "Fixes are verified on the Agent tier", rec ? "pass" : ""));
+      metric("Fix", fixValue, rec ? armName(result.arms.filter(function (a) { return a.id === rec; })[0]) : opts.tier === "agent" ? "No fix passed every check" : "Fixes are verified on the Agent tier", rec ? "pass" : ""));
   }
 
   /* what was tested, so a result is never read as a test of the live app */
@@ -445,6 +529,7 @@
   }
 
   window.ArisecReport = {
+    armName: armName,
     mount: function (root, data, opts) {
       opts = opts || {};
       var result = data.result, v = data.vulnerabilities;
@@ -459,9 +544,9 @@
       tabs.setAttribute("role", "tablist");
       var defs = [["findings", "Findings", v.findings.length, function () { return findingsTab(result, v, opts); }],
                   ["agent", "Fix agent", null, function () { return agentTab(result, opts); }],
-                  ["components", "Components", result.inventory.tools.length, function () { return componentsTab(result); }],
+                  ["components", "Your AI's setup", result.inventory.tools.length, function () { return componentsTab(result); }],
                   ["evidence", "Evidence", result.arms.reduce(function (a, x) { return a + x.trials.length; }, 0), function () { return evidenceTab(result); }],
-                  ["scope", "Scope", null, function () { return scopeTab(result); }]];
+                  ["scope", "What was tested", null, function () { return scopeTab(result); }]];
       var buttons = defs.map(function (d, i) {
         var b = el("button"); b.type = "button"; b.setAttribute("role", "tab"); b.id = "tab-" + d[0];
         b.appendChild(document.createTextNode(d[1]));
@@ -474,6 +559,7 @@
         tabs.appendChild(b);
         return b;
       });
+      opts.go = function (name) { defs.forEach(function (d, i) { if (d[0] === name) { select(i); buttons[i].focus(); tabs.scrollIntoView({ block: "start" }); } }); };
       panel.setAttribute("role", "tabpanel"); panel.tabIndex = -1;
       function select(i) {
         buttons.forEach(function (b, j) { b.setAttribute("aria-selected", String(i === j)); b.tabIndex = i === j ? 0 : -1; });

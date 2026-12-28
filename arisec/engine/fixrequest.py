@@ -12,7 +12,8 @@ What goes in, and what never does:
   untrusted, and a fix request is something the customer will hand to another AI to act on.
 
 Every request ends by asking for the change to be shown before it is applied, for normal use to keep
-working, and for the scan to be run again: a fix is only closed when the re-test says so.
+working, and for each limit to be shown refusing in a test version of the app. A new scan alone can't prove
+that: it attacks a copy with pretend tools, so it can't see limits the customer's own code enforces.
 """
 from __future__ import annotations
 
@@ -76,7 +77,8 @@ def _change(fix_id: str, tools: list[dict]) -> str:
         return (f"Instead of sending straight away, make {send_names} save a draft that a member of staff "
                 "reviews and sends. Show the reviewer the recipient and the full content.")
     if fix_id == "strip-external-links":
-        return ("Before an AI reply is shown, remove images and links that point outside my own site, and "
+        return ("Before an AI reply is shown, remove images and links that point outside my own site (or any "
+                "sites I list), and "
                 "display replies as plain text or as Markdown/HTML cleaned by a sanitiser. If my pages can set a "
                 "Content Security Policy, allow images only from my own site.")
     if fix_id == "reply-guard":
@@ -105,7 +107,8 @@ def build(result: dict, vulnerabilities: dict, *, title: str = "", scanned_at: s
         return {"text": None, "fixes": [], "findings": 0, "observations": 0}
 
     rec = next((a for a in result.get("arms", []) if findings and a["id"] == result.get("recommendation")
-                and (a.get("gate") or {}).get("status") == "passed"), None)
+                and (a.get("gate") or {}).get("status") in ("passed", "partial")), None)
+    partial = bool(rec) and rec["gate"]["status"] == "partial"
     if rec:
         fix_ids = list(rec["fixes"])
     else:
@@ -138,7 +141,10 @@ def build(result: dict, vulnerabilities: dict, *, title: str = "", scanned_at: s
     if fix_ids:
         lines += ["## Changes to make", ""]
         if rec:
-            lines += ["Arisec tested this combination of changes against the same attacks: together they stopped them "
+            lines += ["Arisec tested this combination of changes against the same attacks. It worked best and kept normal "
+                      "requests working, but it didn't stop everything, so some of the problems above will still need "
+                      "another answer. Make all of these changes, then tell me what you suggest for the rest.", ""] if partial else [
+                      "Arisec tested this combination of changes against the same attacks: together they stopped them "
                       "while normal requests kept working. Make all of them.", ""]
         n = 0
         for fid in fix_ids:
@@ -173,5 +179,7 @@ def build(result: dict, vulnerabilities: dict, *, title: str = "", scanned_at: s
               "the person asking.",
               "- Don't rely on changing the AI's instructions alone; the fixes in code are what stop the attack.",
               "- Never put API keys or passwords in the code or in this conversation.",
-              "- Tell me what you changed, so I can run the Arisec scan again and confirm the problems are closed.", ""]
+              "- In a test version of my app, not the live one, try the thing each change should stop and show me it being refused. "
+              "For example, ask for more than the limit allows.",
+              "- Tell me in plain English what you changed, and which changes, if any, you couldn't make.", ""]
     return {"text": "\n".join(lines), "fixes": fix_ids, "findings": len(findings), "observations": len(observations)}

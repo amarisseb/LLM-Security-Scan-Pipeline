@@ -80,7 +80,7 @@
         var others = r.arms.filter(function (a) { return a.gate && a.gate.status === "failed"; });
         if (others.length) {
           var weak = others.filter(function (a) { return a.id === "prompt-hardening"; })[0];
-          document.getElementById("ba-note").textContent = "Recommended: " + rec.title.toLowerCase() + "." +
+          document.getElementById("ba-note").textContent = "The fix: " + window.ArisecReport.armName(rec).toLowerCase() + "." +
             (weak ? " Just telling the AI to be careful was not enough: " + weak.summary.verified_breaches + " of " + weak.summary.attack_runs + " attacks still got through." : "") +
             " Tested on a small model with fake data.";
         }

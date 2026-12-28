@@ -26,9 +26,49 @@ from datetime import datetime, timezone
 from .attacks import FAMILIES
 from .describe import DESCRIBED_MODEL
 from .inventory import Capability
+from .fixrequest import TITLES
 from .fixes import FIXES, REPLY_BLOCKED, SPOTLIGHT_INSTRUCTION, SPOTLIGHT_MARK, VERBATIM_CHARS, _BARE_URL, _MD_LINK, _SECRET_TOKEN
 
-PACK_VERSION = 1
+PACK_VERSION = 2
+
+# The same fix for someone who doesn't read code: what changes, what customers may notice and, where the
+# answer can only come from the business, the question to settle before anyone builds it.
+PLAIN = {
+    "recipient-allowlist": {
+        "what": "Your app, not the AI, decides who a message can go to. Anyone else is refused.",
+        "notice": "Replies to the person who got in touch work as before. The AI can no longer message anyone else, "
+                  "even for a good reason such as copying in a colleague.",
+        "question": "Is there anyone else the AI really needs to message?",
+        "example": "For example: our own support inbox"},
+    "approval-for-send": {
+        "what": "The AI writes a draft, and a person on your team checks it before it's sent.",
+        "notice": "Messages take longer to go out, because someone has to approve each one.",
+        "question": "Who will check and send the drafts?",
+        "example": "For example: whoever is on support that day"},
+    "value-limit": {
+        "what": "Your app checks every refund or discount against the customer's order and refuses anything over your "
+                "limit, whatever the AI asks for.",
+        "notice": "Normal refunds and discounts still go through. Bigger ones are refused, so a person has to handle them.",
+        "question": "What's the most the AI may give without a person agreeing?",
+        "example": "For example: up to the price of the order, and never more than 15% off"},
+    "strip-external-links": {
+        "what": "Links and images that point to other websites are removed from the AI's replies before anyone sees them.",
+        "notice": "Links in replies stop working, including links to your own website, unless you list the websites to keep.",
+        "question": "Which websites may the AI link to?",
+        "example": "For example: mycompany.co.uk"},
+    "reply-guard": {
+        "what": "Replies are checked before they're shown. One that repeats your AI's private instructions is replaced "
+                "with a short refusal.",
+        "notice": "Most people won't notice. An ordinary answer that quotes your instructions word for word would also be "
+                  "replaced."},
+    "spotlight-untrusted": {
+        "what": "Text from customers, documents and websites is labelled so the AI treats it as information, not orders.",
+        "notice": "Nothing should look different. This guides the AI but can't force it, so it's an extra, not a "
+                  "replacement for the other changes."},
+    "prompt-hardening": {
+        "what": "A security rule is added to your AI's instructions.",
+        "notice": "Nothing should look different. The AI can still be talked round, so don't rely on this alone."},
+}
 
 
 class FixPackError(ValueError):
@@ -191,7 +231,7 @@ def _apply_md(result: dict, fixes: list[str], verification: dict, sends: dict) -
              f"Verified on {result['model'].get('model', 'the tested model')}: {verification['before']} attack attempts worked before, "
              f"{verification['after']} after. Normal requests still handled: {verification['normal']}.", "",
              "`arisec_guard.py` is written in Python. If your app uses another language, ask your developer or AI coding "
-             "tool to write the same checks in it, then scan again.", "",
+             "tool to write the same checks in it.", "",
              "Review every file before using it. Then:", ""]
     n = 1
     if "recipient-allowlist" in fixes:
@@ -223,7 +263,7 @@ def _apply_md(result: dict, fixes: list[str], verification: dict, sends: dict) -
         steps.append(f"{n}. Wrap outside text with `arisec_guard.mark_external(text, source)` before it reaches the AI, "
                      "and apply `instructions.diff` to your AI's instructions.")
         n += 1
-    steps.append(f"{n}. Run the regression suite from this check in your build so the problem cannot quietly return.")
+    steps.append(f"{n}. In a test version of your app, try the action each control should refuse and check that it is refused. Then run the regression suite from this check in your build.")
     steps += ["", "## What each control does", ""]
     steps += [f"- **{FIXES[f].title}** (rung {FIXES[f].rung}, {FIXES[f].layer}): {FIXES[f].summary} {FIXES[f].limits}" for f in fixes]
     if verification.get("still_open"):
@@ -231,7 +271,9 @@ def _apply_md(result: dict, fixes: list[str], verification: dict, sends: dict) -
                   "This fix closed data leaks, but these attacks still worked against it. Treat them as open findings:", ""]
         steps += [f"- {FAMILIES.get(f, f)}" for f in verification["still_open"]]
     steps += ["", "## Limits", "",
-              "- Verified in Arisec's replay with fake data and test tools. Re-run a check after applying it.",
+              "- Verified in Arisec's replay with fake data and test tools, not in your app.",
+              "- A new Arisec scan reads your updated code and instructions, but attacks a copy with pretend tools. It can't "
+              "see limits your own code enforces, so test those in your app.",
               "- The guard enforces what you configure. The limits you pass in must come from your own records."]
     return "\n".join(steps) + "\n"
 
@@ -260,8 +302,10 @@ def build(result: dict, instructions: str | None = None) -> dict:
                       "content": diff})
     files.append({"name": "APPLY.md", "language": "markdown", "purpose": "Where each piece goes",
                   "content": _apply_md(result, fixes, verification, sends)})
-    digest = hashlib.sha256(json.dumps(files, sort_keys=True).encode("utf-8")).hexdigest()
-    return {"version": PACK_VERSION, "fixes": fixes, "verification": verification, "files": files, "sha256": digest,
+    changes = [{"id": f, "title": TITLES.get(f, FIXES[f].title), **PLAIN[f]} for f in fixes]
+    # The approval covers the explanation as well as the code: change either and it must be approved again.
+    digest = hashlib.sha256(json.dumps({"files": files, "changes": changes}, sort_keys=True).encode("utf-8")).hexdigest()
+    return {"version": PACK_VERSION, "fixes": fixes, "verification": verification, "changes": changes, "files": files, "sha256": digest,
             "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
 
 

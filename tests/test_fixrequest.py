@@ -34,7 +34,10 @@ class FixRequestTextTests(unittest.TestCase):
         text = build(EXAMPLE)["text"]
         self.assertIn("Before applying anything, show me what you plan to change", text)
         self.assertIn("tell me instead of guessing", text)
-        self.assertIn("run the Arisec scan again", text)
+        # A new scan attacks a copy with pretend tools, so the request asks for proof from the app itself.
+        self.assertIn("test version of my app, not the live one", text)
+        self.assertIn("show me it being refused", text)
+        self.assertNotIn("confirm the problems are closed", text)
         self.assertIn("Don't rely on changing the AI's instructions alone", text)
 
     def test_contains_no_evidence_or_customer_data(self):
@@ -67,6 +70,14 @@ class FixRequestTextTests(unittest.TestCase):
         self.assertNotIn("Mark outside text", main)
         self.assertIn("Mark outside text", extra.split("## When")[0])
         self.assertNotIn("Arisec tested this combination", text)
+
+    def test_a_fix_that_only_partly_held_is_not_described_as_stopping_everything(self):
+        partly = copy.deepcopy(EXAMPLE)
+        next(a for a in partly["arms"] if a["id"] == partly["recommendation"])["gate"]["status"] = "partial"
+        r = build(partly)
+        self.assertEqual(r["fixes"], ["recipient-allowlist", "strip-external-links", "spotlight-untrusted"])
+        self.assertIn("didn't stop everything", r["text"])
+        self.assertNotIn("together they stopped", r["text"])
 
     def test_nothing_to_fix(self):
         clean = copy.deepcopy(EXAMPLE)

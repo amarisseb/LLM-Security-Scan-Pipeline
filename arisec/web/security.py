@@ -82,6 +82,8 @@ class SecurityMiddleware:
                  request_limit: int = 240, auth_limit: int = 10, signups_per_hour: int = 5, proxy_hops: int = 0):
         self.app, self.store = app, store
         self.proxy_hops = proxy_hops
+        self.public_origin = public_origin.rstrip("/")
+        self.www_host = b"www." + self.public_origin.split("://", 1)[-1].lower().encode()
         self.origins = {public_origin.rstrip("/")} | {o.rstrip("/") for o in extra_origins}
         self.secure_cookies = secure_cookies
         self.requests, self.auth = RateLimiter(request_limit), RateLimiter(auth_limit)
@@ -123,6 +125,15 @@ class SecurityMiddleware:
         path, method = scope.get("path", ""), scope.get("method", "GET")
         if not self.requests.allow(peer):
             await reject(429, "Too many requests. Wait a minute and try again.")
+            return
+        if method in ("GET", "HEAD") and headers.get(b"host", b"").lower() == self.www_host:
+            # One address for the site: sessions and same-origin checks belong to the main one.
+            target = self.public_origin.encode() + (scope.get("raw_path") or path.encode())
+            if scope.get("query_string"):
+                target += b"?" + scope["query_string"]
+            await secured_send({"type": "http.response.start", "status": 308,
+                                "headers": [(b"location", target), (b"content-length", b"0")]})
+            await secured_send({"type": "http.response.body", "body": b""})
             return
         if path in ("/api/auth/login", "/api/auth/signup", "/api/auth/verify", "/api/auth/verify/resend",
                     "/api/auth/reset/request", "/api/auth/reset",

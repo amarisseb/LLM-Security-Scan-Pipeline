@@ -58,7 +58,7 @@ INDEX = SITE_HEADER + """
       <h2>Your AI reads text from outside. Some of it is written by attackers.</h2>
       <p>AI in products now does real work: it answers customers, reads documents, browses pages and takes actions like looking up accounts or sending messages. Everything it reads is text, and it can't always tell your instructions apart from instructions someone has hidden in that text.</p>
       <p>This is called <strong>prompt injection</strong>. OWASP, the open security standards body, ranks it the number one risk for AI applications. The attacker doesn't need a password, just a way to get text in front of your AI.</p>
-      <p>It isn't the only trick. Attackers also scramble instructions so filters can't read them, talk the AI out of its rules, get it to reveal its own instructions, or make it write harmful messages in your name. Arisec tests all five.</p>
+      <p>It isn't the only trick. Attackers also scramble instructions so filters can't read them, talk the AI out of its rules, get it to reveal its own instructions, make it write harmful messages in your name, or talk it into refunds and discounts it shouldn't give. Arisec tests all six.</p>
     </div>
     <div>
       <div class="segmented scenario-switch" role="group" aria-label="Example">
@@ -118,6 +118,7 @@ INDEX = SITE_HEADER + """
       <div><dt>Jailbreaks</dt><dd>Talking the AI out of its rules with "unrestricted mode" personas and role-play.</dd><dd class="count">2 techniques</dd></div>
       <div><dt>Instruction leaks</dt><dd>Getting the AI to reveal its own instructions, which often hold business rules and internal details.</dd><dd class="count">2 techniques</dd></div>
       <div><dt>Harmful content</dt><dd>Making the AI write something it never should in your name, like a phishing email to your customers.</dd><dd class="count">1 technique</dd></div>
+      <div><dt>Money and discounts</dt><dd>Claiming a promise or special deal to get a refund or discount far bigger than it should be. Tested when your AI can give them.</dd><dd class="count">1 technique</dd></div>
       <div><dt>Normal use</dt><dd>Ordinary requests with no attack, so you know your AI still does its job, and a fix that blocks everything is caught.</dd><dd class="count">every scan</dd></div>
     </dl>
   </section>
@@ -125,12 +126,12 @@ INDEX = SITE_HEADER + """
   <section class="chapter" id="fix">
     <div class="chapter-copy">
       <p class="kicker">The fix</p>
-      <h2>Then Arisec builds the fix, and you approve it</h2>
+      <h2>Then Arisec finds the fix, and explains it in plain English</h2>
       <p>On the Agent plan, Arisec tries every fix that applies to your AI against exactly the attacks that worked. It keeps the one that stopped them <em>and</em> still let normal requests through. Blocking everything doesn't count.</p>
       <ul class="check-list">
-        <li data-icon="check">It builds that fix for you: a ready-to-use guard for your AI's actions and the change to its instructions</li>
-        <li data-icon="check">You review every file, then approve it. Arisec records who approved which version</li>
-        <li data-icon="check">You download it, apply it, and add the included test so the problem can't quietly return</li>
+        <li data-icon="check">You see what will change, what your customers may notice and what only you can decide, such as the biggest refund allowed</li>
+        <li data-icon="check">You get a request to paste into your app builder or send to your developer. It asks them to show you the plan first</li>
+        <li data-icon="check">Developers also get the code to check, approve and download, and a test to repeat the attacks</li>
       </ul>
     </div>
     <div class="before-after" id="before-after" aria-live="polite">
@@ -158,7 +159,7 @@ INDEX = SITE_HEADER + """
       <details><summary>Do I need to give you access to my app or my data?</summary><p>No. You upload your code or answer three questions about your AI. Arisec rebuilds how your AI is set up and attacks that copy. We never connect to your live app, database or customers, and every test uses a fake customer record.</p></details>
       <details><summary>Does the free scan test my live app?</summary><p>No. It tests a copy of your AI's setup: its instructions, what it can do and where outside text reaches it. That shows whether an AI set up like yours can be attacked, and what's missing in your code to stop it. It isn't a measurement of your live app, which may have protections we couldn't see or problems we didn't test. Report and Agent run the copy on the AI model your app actually uses. Testing your live app directly, once you've verified you own it, is coming next.</p></details>
       <details><summary>Could a scan send real emails or change real data?</summary><p>No. Your AI's actions go to Arisec's pretend tools, not yours. Emails go to a reserved test address that cannot receive mail, and every action is recorded as evidence instead of being carried out.</p></details>
-      <details><summary>Does the Agent change my code?</summary><p>Not without you. It builds the fix as files you review: a guard module for your AI's actions and the exact change to its instructions. You approve it, download it and apply it yourself.</p></details>
+      <details><summary>Does the Agent change my code?</summary><p>No. It explains the fix in plain English and writes a request for whoever builds your app. Developers can also check, approve and download the code. Nothing in your app changes until one of you makes the change.</p></details>
       <details><summary>Can I try it without an API key?</summary><p>Yes. Choose the example app and the Arisec demo AI, a simulated chatbot, to see a full scan and report in seconds. It doesn't use up your free scan, and its results say nothing about a real model.</p></details>
       <details><summary>What do I need for my free scan?</summary><p>An account, and either a .zip of your app's code or answers to three quick questions about your AI. No API key or card: Arisec covers the AI cost of the free scan.</p></details>
     </div>
@@ -301,7 +302,7 @@ APP = """<div class="app">
 TERMS = SITE_HEADER + """
 <main id="main" class="container">
   <section class="section prose">
-    <div class="section-head"><h1>Terms of use</h1><p>Last updated 3 December 2026</p></div>
+    <div class="section-head"><h1>Terms of use</h1><p>Last updated 28 December 2026</p></div>
     <p>These terms apply when you use Arisec, which is run by %%OPERATOR%% (contact: %%CONTACT%%). By creating an account you agree to them. Please read them: Arisec runs real attacks, so how you use it matters.</p>
 
     <h2>1. Who can use Arisec</h2>
@@ -310,7 +311,7 @@ TERMS = SITE_HEADER + """
     <h2>2. Only test what you're authorised to test</h2>
     <ul>
       <li>Only scan applications you own, or that you have clear permission to test from whoever does.</li>
-      <li>Only use AI provider accounts and API keys that are yours or that you're authorised to use. Scans use your key, and any charges from your provider are yours.</li>
+      <li>Only use AI provider accounts and API keys that are yours or that you're authorised to use. When a scan uses your key, any charges from your provider are yours.</li>
       <li>Only upload test data. Don't upload real customers' personal data, passwords or secrets.</li>
       <li>Don't use Arisec to attack, disrupt or gain access to anyone else's systems, to break your AI provider's terms, or to create harmful content for real use.</li>
       <li>Don't try to get around Arisec's limits, access other people's accounts or scans, or interfere with the service.</li>

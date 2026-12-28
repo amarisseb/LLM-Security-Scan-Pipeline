@@ -159,6 +159,19 @@ class FixPackTests(unittest.TestCase):
         with self.assertRaises(blocked):
             check(5, float("nan"))                       # a broken limit refuses everything
 
+    def test_every_fix_is_explained_without_code(self):
+        self.assertEqual(set(fixpack.PLAIN), set(fixpack.FIXES))
+        self.assertEqual([c["id"] for c in self.pack["changes"]], self.pack["fixes"])
+        for change in fixpack.PLAIN.values():
+            self.assertTrue(change["what"] and change["notice"])
+            self.assertEqual("question" in change, "example" in change)
+            self.assertNotRegex(" ".join(change.values()).lower(), r"`|\w\(|python|server-side|regex|sanitis|allowlist")
+
+    def test_approval_covers_the_explanation_as_well_as_the_code(self):
+        from unittest.mock import patch
+        with patch.dict(fixpack.PLAIN, {"value-limit": {**fixpack.PLAIN["value-limit"], "what": "Something else."}}):
+            self.assertNotEqual(fixpack.build(self.result)["sha256"], self.pack["sha256"])
+
     def test_the_steps_explain_the_cap_and_skip_email(self):
         steps = self.files["APPLY.md"]
         self.assertIn("check_amount", steps)

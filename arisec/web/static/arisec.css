@@ -526,3 +526,11 @@ textarea.input.fix-request { font-family: inherit; font-size: 13px; line-height:
 .landing .cta-band .btn.secondary { background: transparent; color: var(--brand-ink); border-color: rgba(11, 11, 13, .3); }
 .landing .faq summary { font-size: 17px; padding: 18px 0; }
 .landing .faq details p { font-size: 16px; }
+
+/* the fix, step by step */
+.fix-steps { gap: 28px; } .fix-step h3 { font-size: 16px; margin: 0; }
+.step-no { width: 24px; height: 24px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 12px; background: var(--primary); color: var(--primary-text); flex: none; }
+.fix-changes { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 18px; max-width: 760px; }
+.fix-changes li { display: list-item; } .fix-changes li > * + * { margin-top: 4px; } .fix-changes p { margin-bottom: 0; }
+.segmented.wrap { flex-wrap: wrap; align-self: flex-start; }
+.fix-step .field { max-width: 620px; }
