@@ -17,6 +17,7 @@ KEEP = {"SYSTEMROOT", "WINDIR", "COMSPEC", "PATH", "PATHEXT", "SYSTEMDRIVE", "TE
 
 
 def main() -> int:
+    on_github = os.environ.get("GITHUB_ACTIONS") == "true"
     for key in list(os.environ):
         if key.upper() not in KEEP:
             del os.environ[key]
@@ -39,7 +40,12 @@ def main() -> int:
     if suite.countTestCases() == 0:
         print("No tests found.", file=sys.stderr)
         return 1
-    return 0 if unittest.TextTestRunner(verbosity=1).run(suite).wasSuccessful() else 1
+    result = unittest.TextTestRunner(verbosity=1).run(suite)
+    if on_github:       # name each failure on the run's summary page
+        for test, trace in result.failures + result.errors:
+            message = " | ".join(trace.strip().splitlines()[-6:])[:1500].replace("%", "%25")
+            print(f"::error title={test.id()}::{message}")
+    return 0 if result.wasSuccessful() else 1
 
 
 if __name__ == "__main__":
