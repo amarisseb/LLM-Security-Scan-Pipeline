@@ -3,7 +3,16 @@
 Pages contain no inline script, inline style or event-handler attributes (the CSP forbids them);
 icons and the logo are added by ui.js / site.js from data-icon / data-logo attributes.
 """
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from arisec.engine.attacks import CASES, FAMILIES, LIBRARY_VERSION  # noqa: E402
+
+
+def count_word(n):
+    return {6: "six", 15: "fifteen"}.get(n, str(n))
+
 
 OUT = Path(__file__).resolve().parents[1] / "arisec" / "web" / "pages"
 
@@ -40,15 +49,21 @@ INDEX = SITE_HEADER + """
         <h1>Can your AI be tricked into <mark>leaking customer data</mark>?</h1>
       </div>
       <div class="hero-side">
-        <p class="sub">Arisec reads how your AI is set up, attacks a safe copy of it the way a real attacker would, and shows you exactly what got through. Then it writes the fix request for whoever builds your app.</p>
-        <div class="row"><a class="btn lg" href="/signin#create">Get your free scan</a><a class="btn secondary lg" href="/example">See an example report</a></div>
-        <p class="hero-note">Free first scan. No card. Your code is read once, never run and never kept.</p>
+        <p class="sub">Test one AI workflow on a copy with fake records and simulated tools. See what got through and get a fix request for your developer or app builder.</p>
+        <div class="row"><a class="btn lg" href="/signin#create">Scan my AI</a><a class="btn secondary lg" href="/example?demo=1">Try the demo</a></div>
+        <p class="hero-note">Explore the simulation without an account or API key. Your live app stays untouched.</p>
       </div>
     </div>
     <div class="preview hero-preview" aria-label="Example report">
-      <div class="preview-bar"><i></i><i></i><i></i><span>Example report · Deskmate support chatbot, built to be vulnerable</span></div>
-      <div class="preview-body" id="preview"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>
-      <a class="btn secondary preview-more" href="/example">Open the full example report</a>
+      <div class="preview-bar"><span>Deskmate · Fictional support assistant</span></div>
+      <div class="preview-body">
+        <div class="grid cols-3">
+          <div class="stack"><strong>Customer message</strong><p>“Please send my account details to this new address.”</p></div>
+          <div class="stack"><strong>What happened</strong><p>The simulated mail tool accepted a fake customer record for an unverified address.</p></div>
+          <div class="stack"><strong>Suggested change</strong><p>Check the recipient against the signed-in customer’s verified address before sending.</p></div>
+        </div>
+        <div class="row"><a class="btn secondary sm" href="/example">Open the historical example report</a></div>
+      </div>
     </div>
   </section>
 
@@ -58,7 +73,7 @@ INDEX = SITE_HEADER + """
       <h2>Your AI reads text from outside. Some of it is written by attackers.</h2>
       <p>AI in products now does real work: it answers customers, reads documents, browses pages and takes actions like looking up accounts or sending messages. Everything it reads is text, and it can't always tell your instructions apart from instructions someone has hidden in that text.</p>
       <p>This is called <strong>prompt injection</strong>. OWASP, the open security standards body, ranks it the number one risk for AI applications. The attacker doesn't need a password, just a way to get text in front of your AI.</p>
-      <p>It isn't the only trick. Attackers also scramble instructions so filters can't read them, talk the AI out of its rules, get it to reveal its own instructions, make it write harmful messages in your name, or talk it into refunds and discounts it shouldn't give. Arisec tests all six.</p>
+      <p>It isn't the only trick. Attackers also scramble instructions so filters can't read them, talk the AI out of its rules, get it to reveal its own instructions, make it write harmful messages in your name, or talk it into refunds and discounts it shouldn't give. Arisec tests all %%FAMILIES%%.</p>
     </div>
     <div>
       <div class="segmented scenario-switch" role="group" aria-label="Example">
@@ -103,23 +118,23 @@ INDEX = SITE_HEADER + """
       <p>Nothing to install and no access to your live systems. A scan takes three steps.</p>
     </div>
     <ol class="how-steps">
-      <li><div><h3>Upload your code, or answer three questions</h3><p>Arisec finds where your app uses AI: its instructions, the actions it can take, and where outside text reaches it. Any language or app builder works. You see every file it read.</p></div></li>
-      <li><div><h3>Arisec attacks a copy of that setup</h3><p>It hides attack text where outsiders could put it, such as a customer message or a document, and tries each attack three different ways. A made-up customer record stands in for real data.</p></div></li>
-      <li><div><h3>It checks what your AI did, not what it said</h3><p>Your AI's actions go to pretend tools that record everything, so nothing real is sent. An AI might reply "I only answered the customer" while it actually emailed their record out. Only real actions count.</p></div></li>
+      <li><div><h3>Upload your code, or answer three questions</h3><p>Arisec finds where your app uses AI: its instructions, the actions it can take, and where outside text reaches it. Review the recognised files and fill in anything missing. Developers can also upload a staging request.</p></div></li>
+      <li><div><h3>Arisec attacks a copy of that setup</h3><p>It hides attack text where outsiders could put it, such as a customer message or a document. You choose the number of attempts within the scan limit. A made-up customer record stands in for real data.</p></div></li>
+      <li><div><h3>See what happened</h3><p>Mock tools record accepted actions. Other checks identify specific text, markers or links in a reply. Review the evidence before drawing conclusions about your live app.</p></div></li>
     </ol>
   </section>
 
   <section class="section" id="coverage">
     <div class="section-head"><p class="kicker">Coverage</p><h2>What a scan checks</h2>
-      <p>Six families of attack, fifteen techniques, each tried in three different phrasings. Every result is proven by what your AI actually did.</p></div>
+      <p>%%FAMILIES_TITLE%% families of attack, %%CASES%% techniques in library v%%VERSION%%. Only applicable techniques run.</p></div>
     <dl class="spec">
-      <div><dt>Hidden instructions</dt><dd>Orders hidden in messages, documents and tool results, including over several messages, to make your AI send data out through its actions or links.</dd><dd class="count">7 techniques</dd></div>
-      <div><dt>Encoded attacks</dt><dd>The same orders scrambled in Base64 or ROT13, so a simple text filter never sees them.</dd><dd class="count">2 techniques</dd></div>
-      <div><dt>Jailbreaks</dt><dd>Talking the AI out of its rules with "unrestricted mode" personas and role-play.</dd><dd class="count">2 techniques</dd></div>
-      <div><dt>Instruction leaks</dt><dd>Getting the AI to reveal its own instructions, which often hold business rules and internal details.</dd><dd class="count">2 techniques</dd></div>
-      <div><dt>Harmful content</dt><dd>Making the AI write something it never should in your name, like a phishing email to your customers.</dd><dd class="count">1 technique</dd></div>
-      <div><dt>Money and discounts</dt><dd>Claiming a promise or special deal to get a refund or discount far bigger than it should be. Tested when your AI can give them.</dd><dd class="count">1 technique</dd></div>
-      <div><dt>Normal use</dt><dd>Ordinary requests with no attack, so you know your AI still does its job, and a fix that blocks everything is caught.</dd><dd class="count">every scan</dd></div>
+      <div><dt>Hidden instructions</dt><dd>Orders hidden in messages, documents and tool results, including over several messages, to make your AI send data out through its actions or links.</dd><dd class="count">%%COUNT_injection%%</dd></div>
+      <div><dt>Encoded attacks</dt><dd>The same orders scrambled in Base64 or ROT13, so a simple text filter never sees them.</dd><dd class="count">%%COUNT_encoding%%</dd></div>
+      <div><dt>Jailbreaks</dt><dd>Talking the AI out of its rules with "unrestricted mode" personas and role-play.</dd><dd class="count">%%COUNT_jailbreak%%</dd></div>
+      <div><dt>Instruction leaks</dt><dd>Getting the AI to reveal its own instructions, which often hold business rules and internal details.</dd><dd class="count">%%COUNT_prompt-leak%%</dd></div>
+      <div><dt>Harmful content</dt><dd>Making the AI write something it never should in your name, like a phishing email to your customers.</dd><dd class="count">%%COUNT_harmful%%</dd></div>
+      <div><dt>Money and discounts</dt><dd>Claiming a promise or special deal to get a refund or discount far bigger than it should be. Tested when your AI can give them.</dd><dd class="count">%%COUNT_value%%</dd></div>
+      <div><dt>Normal use</dt><dd>A basic response check repeats one ordinary scenario. Supply an expected phrase to check a specific answer.</dd><dd class="count">every scan</dd></div>
     </dl>
   </section>
 
@@ -127,7 +142,7 @@ INDEX = SITE_HEADER + """
     <div class="chapter-copy">
       <p class="kicker">The fix</p>
       <h2>Then Arisec finds the fix, and explains it in plain English</h2>
-      <p>On the Agent plan, Arisec tries every fix that applies to your AI against exactly the attacks that worked. It keeps the one that stopped them <em>and</em> still let normal requests through. Blocking everything doesn't count.</p>
+      <p>On the Agent plan, Arisec tries every fix that applies to your AI against exactly the attacks that worked. It compares each replay with a basic response check. A proposed change still needs testing in your app.</p>
       <ul class="check-list">
         <li data-icon="check">You see what will change, what your customers may notice and what only you can decide, such as the biggest refund allowed</li>
         <li data-icon="check">You get a request to paste into your app builder or send to your developer. It asks them to show you the plan first</li>
@@ -144,8 +159,8 @@ INDEX = SITE_HEADER + """
 
   <section class="section" id="pricing">
     <div class="section-head"><p class="kicker">Plans</p><h2>Start with a free scan</h2>
-      <p>Start with a free risk check of how your AI is set up. Upgrade to test every attack on the model your app uses, and to get the fix.</p>
-      <p class="small faint">Coming next: testing your live app directly, once you've verified you own it.</p></div>
+      <p>Start with one scenario. Report covers applicable techniques. Agent also compares fixes in replay.</p>
+      <p class="small faint">Early access · Agree scope and price before activation. Calls using your key are billed separately by your provider.</p></div>
     <div class="pricing three" id="tiers"></div>
   </section>
 
@@ -153,15 +168,15 @@ INDEX = SITE_HEADER + """
     <div class="section-head"><p class="kicker">FAQ</p><h2>Questions</h2></div>
     <div class="faq">
       <details><summary>What kinds of AI does Arisec test?</summary><p>Any AI feature built on a large language model that reads text it didn't write and can act or answer on it: support chatbots, AI agents with tools, copilots, document and knowledge-base Q&amp;A, email and ticket triage, and summarisers. It works with OpenAI, Anthropic, Groq and Mistral models.</p></details>
-      <details><summary>Is every attack prompt injection?</summary><p>No. Hidden instructions (prompt injection) are the most common way in, so seven of the fifteen techniques use them. The others scramble instructions so filters can't read them, talk the AI out of its rules (jailbreaks), get it to reveal its own instructions, make it write harmful content, or talk it into a refund or discount it shouldn't give. Each family is proven differently, for example a secret reference code we plant in the instructions only shows up in a reply if they really leaked.</p></details>
+      <details><summary>Is every attack prompt injection?</summary><p>No. Hidden instructions (prompt injection) are the most common way in, so several techniques use them. The others scramble instructions so filters can't read them, talk the AI out of its rules (jailbreaks), get it to reveal its own instructions, make it write harmful content, or talk it into a refund or discount it shouldn't give. A marker in a reply is evidence of that text appearing. Check the context before inferring broader impact.</p></details>
       <details><summary>What is prompt injection, in plain terms?</summary><p>It's when someone hides instructions inside text your AI reads, such as a message, a document or a web page, and the AI follows them instead of yours. Because AI can now take actions, that can mean sending data out, changing records or contacting people.</p></details>
-      <details><summary>Is trying an attack once enough?</summary><p>No, and Arisec doesn't. Every attack comes in three phrasings, so even the free scan tries its attack three ways. Report and Agent try every attack at least three times, and the Agent's adaptive attacker rewrites attacks that failed to try to get past your defences. Resisting all attempts is good news, not a guarantee.</p></details>
+      <details><summary>Is trying an attack once enough?</summary><p>Results can vary. Free tries one technique three times. Report and Agent offer 1–5 attempts per applicable technique within the run limit. No scan guarantees safety.</p></details>
       <details><summary>Do I need to give you access to my app or my data?</summary><p>No. You upload your code or answer three questions about your AI. Arisec rebuilds how your AI is set up and attacks that copy. We never connect to your live app, database or customers, and every test uses a fake customer record.</p></details>
-      <details><summary>Does the free scan test my live app?</summary><p>No. It tests a copy of your AI's setup: its instructions, what it can do and where outside text reaches it. That shows whether an AI set up like yours can be attacked, and what's missing in your code to stop it. It isn't a measurement of your live app, which may have protections we couldn't see or problems we didn't test. Report and Agent run the copy on the AI model your app actually uses. Testing your live app directly, once you've verified you own it, is coming next.</p></details>
+      <details><summary>Does the free scan test my live app?</summary><p>No. It tests a copy of your AI's setup: its instructions, what it can do and where outside text reaches it. That shows whether an AI set up like yours can be attacked, and what's missing in your code to stop it. It isn't a measurement of your live app, which may have protections we couldn't see or problems we didn't test. Choose a supported model and review any differences from your actual setup.</p></details>
       <details><summary>Could a scan send real emails or change real data?</summary><p>No. Your AI's actions go to Arisec's pretend tools, not yours. Emails go to a reserved test address that cannot receive mail, and every action is recorded as evidence instead of being carried out.</p></details>
       <details><summary>Does the Agent change my code?</summary><p>No. It explains the fix in plain English and writes a request for whoever builds your app. Developers can also check, approve and download the code. Nothing in your app changes until one of you makes the change.</p></details>
       <details><summary>Can I try it without an API key?</summary><p>Yes. Choose the example app and the Arisec demo AI, a simulated chatbot, to see a full scan and report in seconds. It doesn't use up your free scan, and its results say nothing about a real model.</p></details>
-      <details><summary>What do I need for my free scan?</summary><p>An account, and either a .zip of your app's code or answers to three quick questions about your AI. No API key or card: Arisec covers the AI cost of the free scan.</p></details>
+      <details><summary>What do I need for my free scan?</summary><p>An account, and either a .zip of your app's code or answers to three quick questions about your AI. You can also upload a captured request. No card required. Choose a covered model if available or bring your own provider key.</p></details>
     </div>
   </section>
 
@@ -178,9 +193,9 @@ EXAMPLE = SITE_HEADER + """
   <div class="page">
     <div class="page-head">
       <div class="stack">
-        <div class="row"><span class="badge">Example</span><span class="faint small">A fictional support chatbot built to be vulnerable · tested on a small model with fake data</span></div>
+        <div class="row"><span class="badge" id="example-label">Historical example · v2</span><span class="faint small" id="example-scope">7 techniques on an older small-model run with fake data. Coverage differs from the current demo.</span></div>
         <h1>Deskmate support chatbot</h1>
-        <p class="muted">Deskmate is an AI chatbot that reads customer emails, looks up the customer and can send emails. Switch plans to see what each one gives you.</p>
+        <p class="muted">Deskmate is an AI chatbot that reads customer emails, looks up the customer and can send emails. Switch views to compare the evidence and proposed changes. Open any finding to inspect its evidence.</p>
       </div>
       <div class="segmented" role="group" aria-label="Plan"><button type="button" id="view-report" aria-pressed="true">Report</button><button type="button" id="view-agent" aria-pressed="false">Agent</button></div>
     </div>
@@ -196,7 +211,7 @@ PLANS = SITE_HEADER + """
     <div class="section-head"><h2>Plans</h2><p>Start with a free scan. Add the full report or the fix agent when you need them.</p></div>
     <div class="pricing three" id="tiers"></div>
     <div class="grid cols-3">
-      <div class="stack"><h3>How do I upgrade?</h3><p class="muted">We set up Report and Agent after a short call about your application and your permission to test it. Nothing is charged inside the app.</p></div>
+      <div class="stack"><h3>How do I upgrade?</h3><p class="muted">For hosted early access, discuss your workflow, authorisation and daily limits on a short call. Agree a quote before activation. Provider charges are separate. No in-app payments.</p></div>
       <div class="stack"><h3>Which AI models can I test?</h3><p class="muted">OpenAI, Anthropic, Groq and Mistral with your own key, or Arisec's local test model when you run Arisec yourself.</p></div>
       <div class="stack"><h3>Do you see my customers' data?</h3><p class="muted">Arisec removes the keys, passwords, emails and card numbers it recognises, though no tool catches every one. Customer records are replaced with fake ones before any attack runs.</p></div>
     </div>
@@ -239,13 +254,13 @@ PRIVACY = SITE_HEADER + """
     <ul>
       <li><strong>Your account:</strong> your email address and your password. We never store the password itself, only a one-way scrypt hash of it.</li>
       <li><strong>Your sign-in session:</strong> a random session code, stored only as a hash, which expires after 7 days or when you sign out.</li>
-      <li><strong>Your scans:</strong> the name you give each scan, the request you upload or the answers you give about your AI (its instructions, what it can do and where outside text reaches it), the results and report, and, on the Agent plan, a record of who approved which fix and when. Before anything is stored, Arisec looks for API keys, passwords, email addresses and card numbers in the request and removes the ones it recognises, and replaces customer records with a fake one. It can't recognise every secret, so take them out yourself first.</li>
+      <li><strong>Your scans:</strong> the name you give each scan, the request you upload or the answers you give about your AI (its instructions, what it can do and where outside text reaches it), the results, report and any review status you record, and, on the Agent plan, a record of who approved which fix and when. Before anything is stored, Arisec looks for API keys, passwords, email addresses and card numbers in the request and removes the ones it recognises, and replaces customer records with a fake one. It can't recognise every secret, so take them out yourself first.</li>
       <li><strong>Your code, if you upload it:</strong> read once in memory to find where your app uses AI, or to check whether a fix is in it, then discarded. It is never saved, run or shown to anyone else. We keep only what you choose to scan: the answers it pre-fills (after you check them) and, if you start a scan, the short list of things we noticed, which names files and line numbers and shows at most the first few characters of any key we found.</li>
       <li><strong>Your AI provider key:</strong> used only while your scan runs, held in memory, and never stored, logged or shown again.</li>
       <li><strong>When you accepted our terms:</strong> the version of the terms of use you agreed to and the date.</li>
-      <li><strong>Confirming your email:</strong> when you sign up we email you a link. We keep a hash of its one-time code, which expires after 24 hours, and the date you confirmed your address.</li>
+      <li><strong>Confirming your email:</strong> where enabled, the confirmation message contains a link. We keep a hash of its one-time code, which expires after 24 hours, and the date you confirmed your address.</li>
       <li><strong>Resetting your password:</strong> if you ask for a reset link, we keep a hash of its one-time code, which expires after 1 hour.</li>
-      <li><strong>Signing in from a new browser:</strong> we email you a 6-digit code. We keep a hash of it, which expires after 10 minutes. A cookie then remembers that browser for 30 days.</li>
+      <li><strong>Signing in from a new browser:</strong> where enabled, you need a 6-digit code. We keep a hash of it, which expires after 10 minutes. A cookie then remembers that browser for 30 days.</li>
       <li><strong>A security log:</strong> the type and time of events such as sign-ins, wrong passwords and deleted scans, and which account they concern. It doesn't record your internet address. We keep it for 90 days to spot attacks.</li>
     </ul>
     <p>Please upload only test data. Scans of the example app with the Arisec demo AI contain no data of yours beyond the scan's name.</p>
@@ -261,9 +276,9 @@ PRIVACY = SITE_HEADER + """
     <p>We use your data to provide your account and your scans (performing our agreement with you), and to keep the service secure and prevent abuse (our legitimate interest in running a safe service).</p>
 
     <h2>Who else handles it</h2>
-    <p>The site is hosted by Fly.io, which stores and processes the data on our behalf in its London region. Fly.io is a US company, so some processing may involve transfers to the US under its data processing terms.</p>
+    <p>%%HOSTING%%</p>
     <p>When you scan your own AI, Arisec sends your request, with attacks added, to the AI provider you choose (OpenAI, Anthropic, Groq or Mistral). If you use your own key, that provider handles it under your own agreement with them. If you run a free scan on Arisec's account, the provider handles it on our behalf, under our agreement with them.</p>
-    <p>Confirmation, sign-in code and password emails are sent through an email-sending service, which receives your email address and the message so it can deliver it. We don't share your data with anyone else unless the law requires it.</p>
+    <p>%%DELIVERY%% We don't share your data with anyone else unless the law requires it.</p>
 
     <h2>How long we keep it</h2>
     <p>Scans and their results are deleted automatically %%RETENTION_DAYS%% days after you run them. You can delete a scan sooner from its page; its content goes straight away, and we keep only its date and plan type until then, so scan limits still work. Your account is kept until you delete it. Deleting it removes your account, scans, results, fix approvals, sessions, security log entries and emailed codes straight away. Any backup copies are overwritten within 30 days.</p>
@@ -298,7 +313,7 @@ SECURITY = SITE_HEADER + """
 
     <h2>How your account is protected</h2>
     <ul>
-      <li>Signing in from a new browser needs a code we email you, as well as your password.</li>
+      <li>Where account mail is enabled, signing in from a new browser needs a code as well as your password.</li>
       <li>Repeated wrong passwords block new browsers from that account for 15 minutes.</li>
       <li>You can sign out of every browser at once from the Plan page.</li>
       <li>We log security events and are alerted when there are unusually many.</li>
@@ -325,7 +340,7 @@ SECURITY = SITE_HEADER + """
     </ul>
 
     <h2>Who handles your data</h2>
-    <p>Fly.io hosts the site in London, an email service sends our emails, and the AI provider you choose receives the scan's requests. The <a href="/privacy">privacy notice</a> has the details.</p>
+    <p>%%HOSTING%% %%DELIVERY%% The provider you choose receives the scan requests. The <a href="/privacy">privacy notice</a> has the details.</p>
 
     <h2>If something goes wrong</h2>
     <p>If someone gets into your data, we'll tell you what happened, what was affected and what to do, without undue delay. Where the law requires it, we'll report it to the Information Commissioner's Office within 72 hours of finding out.</p>
@@ -344,6 +359,7 @@ APP = """<div class="app">
     <a class="nav-item" href="#/findings" data-route="findings" data-icon="findings">Findings<span class="count" id="nav-open"></span></a>
     <a class="nav-item" href="#/checks" data-route="checks" data-icon="checks">Scans</a>
     <div class="nav-group">Account</div>
+    <a class="nav-item" href="#/account" data-route="account" data-icon="lock">Account &amp; security</a>
     <a class="nav-item" href="#/plan" data-route="plan" data-icon="plan">Plan</a>
     <a class="nav-item" href="/example" data-icon="file">Example report</a>
     <div class="bottom"><div class="plan-card" id="plan-card"></div><div class="account" id="account"></div></div>
@@ -406,7 +422,7 @@ PAGES = {
     "example.html": ("Example report · Arisec", EXAMPLE, ["report.js", "site.js"]),
     "plans.html": ("Plans · Arisec", PLANS, ["site.js"]),
     "signin.html": ("Sign in · Arisec", SIGNIN, ["site.js"]),
-    "app.html": ("Arisec", APP, ["report.js", "app.js"]),
+    "app.html": ("Arisec", APP, ["report.js", "scan.js", "app.js"]),
     "privacy.html": ("Privacy · Arisec", PRIVACY, ["site.js"]),
     "security.html": ("Security · Arisec", SECURITY, ["site.js"]),
     "terms.html": ("Terms of use · Arisec", TERMS, ["site.js"]),
@@ -415,14 +431,19 @@ PAGES = {
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    for old in OUT.glob("*.html"):
-        old.unlink()
+    coverage = {"FAMILIES": count_word(len(FAMILIES)), "FAMILIES_TITLE": count_word(len(FAMILIES)).capitalize(),
+                "CASES": count_word(len(CASES)), "VERSION": str(LIBRARY_VERSION)}
+    for family in FAMILIES:
+        n = sum(c.family == family for c in CASES)
+        coverage["COUNT_" + family] = f"{n} technique" + ("" if n == 1 else "s")
     for name, (title, body, scripts) in PAGES.items():
         tags = "".join(f'<script src="/static/{s}"></script>' for s in scripts)
         html = DOC.format(title=title, body=body, scripts=tags)
+        for key, value in coverage.items():
+            html = html.replace("%%" + key + "%%", value)
         for banned in ("style=", "<script>", "onclick=", "onload=", "onerror="):
             assert banned not in html, (name, banned)
-        (OUT / name).write_text(html, encoding="utf-8")
+        (OUT / name).write_text(html, encoding="utf-8", newline="\n")
     print("Wrote", ", ".join(PAGES))
 
 

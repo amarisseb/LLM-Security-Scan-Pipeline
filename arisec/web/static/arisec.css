@@ -5,7 +5,7 @@
 :root {
   color-scheme: light;
   --bg: #fcfcfd; --panel: #ffffff; --subtle: #f7f7f8; --border: #e4e4e7; --border-strong: #d4d4d8;
-  --text: #18181b; --text-2: #52525b; --text-3: #71717a;
+  --text: #18181b; --text-2: #52525b; --text-3: #60606b;
   --primary: #0d0d10; --primary-text: #ffffff; --primary-hover: #27272a;
   --focus: #3b82f6;
   /* severity: the only colour in the product */
@@ -26,7 +26,7 @@
   :root {
     color-scheme: dark;
     --bg: #0b0b0d; --panel: #121215; --subtle: #18181c; --border: #26262b; --border-strong: #34343a;
-    --text: #f4f4f5; --text-2: #a1a1aa; --text-3: #7c7c85;
+    --text: #f4f4f5; --text-2: #a1a1aa; --text-3: #aaaab3;
     --primary: #f4f4f5; --primary-text: #0b0b0d; --primary-hover: #d4d4d8;
     --critical: #f97066; --critical-bg: #2a1413; --critical-border: #55211d;
     --high: #fb8b4c; --high-bg: #2b1a10; --high-border: #55311a;
@@ -493,11 +493,7 @@ textarea.input.fix-request { font-family: inherit; font-size: 13px; line-height:
 .landing .hero p.sub { font-size: 18px; line-height: 1.6; max-width: 34em; }
 .hero-note { font-size: 13.5px; color: var(--text-3); }
 .hero-preview { position: relative; margin-top: clamp(48px, 7vh, 80px); }
-.hero-preview .preview-body { max-height: 640px; overflow: hidden; }
-.hero-preview::after { content: ""; position: absolute; left: 1px; right: 1px; bottom: 1px; height: 180px; border-radius: 0 0 13px 13px; pointer-events: none;
-  background: linear-gradient(to bottom, transparent, var(--bg) 80%); }
-.preview-more { position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 2; }
-@media (max-width: 900px) { .hero-grid { grid-template-columns: 1fr; align-items: start; } .hero-preview .preview-body { max-height: 520px; } }
+@media (max-width: 900px) { .hero-grid { grid-template-columns: 1fr; align-items: start; } }
 
 .landing .chapter, .landing .chapter-wide, .landing .section { padding-top: clamp(88px, 12vh, 144px); }
 .landing .chapter-copy { gap: 18px; }
@@ -534,3 +530,33 @@ textarea.input.fix-request { font-family: inherit; font-size: 13px; line-height:
 .fix-changes li { display: list-item; } .fix-changes li > * + * { margin-top: 4px; } .fix-changes p { margin-bottom: 0; }
 .segmented.wrap { flex-wrap: wrap; align-self: flex-start; }
 .fix-step .field { max-width: 620px; }
+
+/* Keep the evidence and review status visible on narrow screens. */
+.demo-choice { padding: 14px; gap: 12px; flex-wrap: wrap; }
+.hero-preview .preview-bar { min-height: 40px; height: auto; }
+.price-card code, .code-intake, .help, .stack, .workspace-list { overflow-wrap: anywhere; }
+.tabs { flex-wrap: wrap; overflow-x: visible; }
+.faint.small, .hint, .muted.small, .help > div { font-size: 14px; }
+@media (max-width: 860px) {
+  .site-header .container { height: auto; min-height: 56px; flex-wrap: wrap; gap: 4px; padding-block: 8px; }
+  .site-actions { gap: 2px; flex-wrap: wrap; }
+  .site-nav { order: 3; display: flex; width: 100%; flex-wrap: wrap; justify-content: space-between; }
+  .site-nav a { padding: 6px 3px; font-size: 13px; }
+  :target { scroll-margin-top: 125px; }
+}
+@media (max-width: 680px) {
+  .tabs [role="tab"] { padding: 11px 8px; }
+  table.data, table.data tbody { display: block; }
+  table.data thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  table.data tbody tr { display: grid; gap: 8px; padding: 14px; border-bottom: 1px solid var(--border); }
+  table.data tbody tr:last-child { border: 0; }
+  table.data tbody tr td, table.data td.wrap { display: block; border: 0; padding: 0; min-width: 0; overflow-wrap: anywhere; white-space: normal; text-align: left; }
+  table.data td[data-label]:not([data-label=""])::before { content: attr(data-label); display: block; font-size: 13px; color: var(--text-2); }
+  table.data .finding-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr); }
+  table.data .finding-row td:nth-child(2), table.data .finding-row td:last-child { grid-column: 1 / -1; }
+  table.data .finding-row td:nth-child(3) { grid-row: 1; grid-column: 2; }
+  table.data .finding-row td:last-child { text-decoration: underline; padding-block: 6px; font-weight: 600; }
+  .step .content, .dropzone > *, .code-intake > *, .stack > *, .form-grid > * { min-width: 0; }
+  .input, select.input, .step, .help, .btn { max-width: 100%; }
+  .btn { white-space: normal; }
+}

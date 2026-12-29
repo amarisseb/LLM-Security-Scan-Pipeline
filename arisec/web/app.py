@@ -11,6 +11,8 @@ import hmac
 import html
 import ipaddress
 import json
+import os
+from functools import lru_cache
 import re
 import secrets
 import threading
@@ -31,15 +33,16 @@ from ..engine.adaptive import MAX_ROUNDS
 from ..engine.attacks import CASES, FAMILIES
 from ..engine.demo_model import DemoModel
 from ..engine import codescan, codescan_worker, describe, fixrequest
-from ..engine.inventory import inventory
+from ..engine.inventory import inventory, injection_source
+from ..engine.assessment import applicable_cases, BENIGN_PER_TRIAL, run_assessment
 from ..engine.models import REPLAY_PROVIDERS, local_lab_client, provider_client
 from ..engine import fixpack
 from ..engine.regression import SuiteError, export_suite
 from ..engine.trace import Redactor, TraceError, parse_trace
 from . import plans, report
-from .jobs import AdmissionError, Jobs
+from .jobs import AdmissionError, Jobs, MAX_RUNS
 from .alerts import EVENT_DAYS, SecurityLog
-from .mail import MailError, code_email, confirmation_email, password_changed_email, reset_email
+from .mail import OutboxMailer, MailError, code_email, confirmation_email, password_changed_email, reset_email
 from .security import DEVICE_COOKIE, FailureLimiter, RateLimiter, SecurityMiddleware, session_cookie
 from .store import CredentialError, Store
 
@@ -88,6 +91,13 @@ class _Check(BaseModel):
     title: str = Field("", max_length=120)
     authorised: StrictBool
     code_review: dict | None = None
+    rerun_of: str | None = Field(None, pattern=r"^[0-9a-f]{32}$")
+
+
+class _Review(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    finding: str = Field(max_length=120)
+    stage: Literal["open", "implemented", "staging"]
 
 
 def _loopback(request: Request) -> bool:
@@ -121,6 +131,8 @@ class _Describe(BaseModel):
     instructions: str = Field(max_length=describe.MAX_INSTRUCTIONS + 2000)
     abilities: list[str] = Field(default_factory=list, max_length=20)
     inputs: list[str] = Field(default_factory=list, max_length=10)
+    sample: str = Field("", max_length=1200)
+    expected_reply: str = Field("", max_length=200)
 
 
 class _ResetRequest(BaseModel):
@@ -140,12 +152,21 @@ class _DeleteAccount(BaseModel):
     confirm: StrictBool
 
 
-def _legal_page(name: str, operator: str | None, contact: str | None, retention_days: int) -> bytes:
+def _legal_page(name: str, operator: str | None, contact: str | None, retention_days: int, mailer) -> bytes:
     page = (HERE / "pages" / name).read_text(encoding="utf-8")
     who = html.escape(operator or "the operator of this Arisec installation")
     mail = (f'<a href="mailto:{html.escape(contact, quote=True)}">{html.escape(contact)}</a>' if contact
             else "the contact address the operator of this installation gives you")
-    return (page.replace("%%OPERATOR%%", who).replace("%%CONTACT%%", mail)
+    hosting = ("The site runs on the operator’s server. Ask the operator where it stores data.")
+    if os.environ.get("FLY_REGION") == "lhr":
+        hosting = ("Fly.io hosts this installation in London. Fly.io is a US company, so some processing "
+                   "may involve transfers to the US under its data processing terms.")
+    delivery = ("The configured email service receives your email address and message to deliver account mail."
+                if mailer else "This installation has no email service. Email verification and recovery are unavailable.")
+    if isinstance(mailer, OutboxMailer):
+        delivery = "Account messages are saved in the local data folder under outbox. They are not delivered by email."
+    return (page.replace("%%HOSTING%%", hosting).replace("%%DELIVERY%%", delivery)
+            .replace("%%OPERATOR%%", who).replace("%%CONTACT%%", mail)
             .replace("%%RETENTION_DAYS%%", str(int(retention_days)))).encode("utf-8")
 
 
@@ -247,7 +268,7 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         raise ValueError("retention_days must be between 1 and 3650")
     if not 0 <= proxy_hops <= 3:
         raise ValueError("proxy_hops must be between 0 and 3")
-    legal = {name: _legal_page(f"{name}.html", operator, contact, retention_days) for name in ("privacy", "terms", "security")}
+    legal = {name: _legal_page(f"{name}.html", operator, contact, retention_days, mailer) for name in ("privacy", "terms", "security")}
 
     @app.get("/privacy", include_in_schema=False)
     def privacy_page():
@@ -288,6 +309,8 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         u = request.state.user
         return {"user": {"email": u["email"], "plan": u["plan"], "free_scan_used": store.free_scans_used(u["id"]) > 0 and not is_tester(u), "tester": is_tester(u),
                          "email_verified": u["email_verified"]} if u else None,
+                "local_outbox": isinstance(mailer, OutboxMailer),
+                "max_runs": MAX_RUNS, "controls": BENIGN_PER_TRIAL,
                 "verification_required": verification, "password_reset": verification,
                 "techniques": [{"id": c.id, "name": c.technique, "summary": c.title, "owasp": list(c.owasp),
                                 "family": c.family} for c in CASES],
@@ -490,6 +513,11 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         return response
 
     # --- checks ---------------------------------------------------------------
+    def preflight(trace):
+        return {**inventory(trace), "recommended": describe.recommend_technique(trace),
+                "route": injection_source(trace).source, "applicable": [c.id for c in applicable_cases(trace)],
+                "agent_runs": jobs.choices(trace, plans.TIERS["agent"])}
+
     @app.post("/api/inventory")
     async def check_inventory(request: Request):
         user(request)
@@ -497,7 +525,7 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
             trace = parse_trace(await request.body())
         except TraceError as exc:
             raise HTTPException(400, str(exc)) from None
-        return {**inventory(trace), "recommended": describe.recommend_technique(trace)}
+        return preflight(trace)
 
     @app.post("/api/describe")
     async def describe_ai(request: Request):
@@ -506,10 +534,14 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         body = await parse(request, _Describe)
         try:
             doc = describe.build_trace(body.instructions, body.abilities, body.inputs)
+            if body.sample.strip():
+                doc["request"]["messages"][1]["content"] = body.sample.strip()
+            if body.expected_reply.strip():
+                doc["expectations"]["reply_contains"] = body.expected_reply.strip()
             trace = parse_trace(doc)
         except (describe.DescribeError, TraceError) as exc:
             raise HTTPException(400, str(exc)) from None
-        return {"trace": doc, "inventory": {**inventory(trace), "recommended": describe.recommend_technique(trace)},
+        return {"trace": doc, "inventory": preflight(trace),
                 "untested": describe.untested_abilities(body.abilities)}
 
     @app.post("/api/code/scan")
@@ -603,6 +635,14 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
             trace = parse_trace(body.trace)
         except TraceError as exc:
             raise HTTPException(400, str(exc)) from None
+        workflow = None
+        if body.rerun_of:
+            original = _owned(request, body.rerun_of)
+            if demo != original["model_label"].startswith("Arisec demo AI"):
+                raise HTTPException(422, "Start a separate scan to switch between the demo and your own AI.")
+            workflow = original["workflow"] or original["trace_sha256"]
+        if not applicable_cases(trace, case_ids):
+            raise HTTPException(422, "That technique does not apply to this setup. Choose another technique.")
         clients = []
         try:
             if demo:
@@ -630,7 +670,7 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
             run_id = jobs.start(u["id"], tier=body.tier, tier_arms=tier["arms"], trace=trace, client=clients[0],
                                 attacker=clients[1] if len(clients) > 1 else None, trials=body.trials,
                                 adaptive_rounds=body.adaptive_rounds, case_ids=case_ids,
-                                title=Redactor().text(body.title.strip()) or trace.model, house=house_scan, code_review=code_review)
+                                title=Redactor().text(body.title.strip()) or trace.model, house=house_scan, code_review=code_review, workflow=workflow)
         except AdmissionError as exc:
             for c in clients:
                 c.close()
@@ -645,13 +685,21 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         out = {"id": row["id"], "created_at": row["created_at"], "tier": row["tier"], "status": row["status"],
                "model": row["model_label"], "title": row["title"], "trace_sha256": row["trace_sha256"],
                "summary": json.loads(row["summary_json"]) if row.get("summary_json") else None}
+        if row["status"] == "inconclusive":
+            out["message"] = "No usable verdict. Check the model and its availability, then retry. Your scan allowance was preserved."
+            out["summary"] = None
+            return out
         if row["status"] == "running":
             out["progress"] = jobs.progress(row["id"])
         if full and row.get("result_json"):
             result = json.loads(row["result_json"])
             if row["status"] == "complete":
+                out["reviews"] = json.loads(row.get("reviews") or "{}")
                 out["result"] = result
                 out["vulnerabilities"] = report.vulnerabilities(result)
+                if row["tier"] == "agent":
+                    suite = export_suite(result)
+                    out["suite_size"] = {"eligible": suite["eligible_cases"], "exported": len(suite["cases"])}
             else:
                 out["message"] = result.get("message")
         return out
@@ -678,28 +726,62 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         """Findings across the owner's completed checks, for the dashboard and the findings queue."""
         u = user(request)
         store.interrupt_orphans(u["id"], jobs.live())
-        rows = store.runs(u["id"], limit=50)
+        retention()
+        rows = store.dashboard(u["id"])
         findings, counts = [], {s: 0 for s in report.SEVERITY_ORDER}
-        complete = [r for r in rows if r["status"] == "complete"][:20]
-        for row in complete:
-            full = store.run(u["id"], row["id"])
-            result = json.loads(full["result_json"])
-            rec = next((a for a in result["arms"] if a["id"] == result.get("recommendation")), None)
-            for f in report.vulnerabilities(result)["findings"]:
-                case = f["id"].rsplit("-", 1)[0]
-                c = rec["summary"]["by_case"].get(case, {}) if rec else {}
-                fixed = (bool(c.get("runs")) and not c.get("verified") and not c.get("outsider_messages")
-                         and not c.get("link_leaks") and not c.get("content_hits")
-                         and case not in (result.get("unseen") or {}).get("cases_open", [])) if rec else None
-                findings.append({**{k: f[k] for k in ("id", "severity", "title", "technique", "successes", "runs", "owasp")},
-                                 "check_id": row["id"], "check_title": row["title"], "tier": row["tier"],
-                                 "created_at": row["created_at"], "fixed": fixed})
-                if not fixed:
+        workflows = {}
+        for row in rows:
+            if row["status"] != "complete":
+                continue
+            identity = (row["workflow"] or row["trace_sha256"], row["model_label"])
+            seen = workflows.setdefault(identity, set())
+            summary = json.loads(row["summary_json"] or "{}")
+            queue = summary.get("queue")
+            covered = summary.get("covered")
+            if queue is None or covered is None:  # older results predate compact summaries
+                full = store.run(u["id"], row["id"])
+                if not full:
+                    continue
+                result = json.loads(full["result_json"])
+                queue = report.queue(result, report.vulnerabilities(result))
+                covered = report.covered_cases(result)
+            reviews = json.loads(row["reviews"] or "{}")
+            for f in queue:
+                technique = f["id"].rsplit("-", 1)[0]
+                if technique in seen:
+                    continue
+                seen.add(technique)
+                stage = reviews.get(f["id"], {}).get("stage", "open")
+                findings.append({**f, "check_id": row["id"], "check_title": row["title"], "tier": row["tier"],
+                                 "created_at": row["created_at"], "stage": stage, "fixed": stage == "staging"})
+                if stage != "staging":
                     counts[f["severity"]] += 1
-        findings.sort(key=lambda f: (f["fixed"] is True, report.SEVERITY_ORDER.index(f["severity"]), -f["created_at"]))
+            seen.update(covered)
+        findings.sort(key=lambda f: (f["fixed"], report.SEVERITY_ORDER.index(f["severity"]), -f["created_at"]))
         return {"checks": len(rows), "running": sum(r["status"] == "running" for r in rows),
-                "completed": len(complete), "open_counts": counts, "findings": findings,
+                "completed": len(workflows), "open_counts": counts, "findings": findings,
                 "recent": [_public(r, False) for r in rows[:6]]}
+
+    @app.post("/api/checks/{check_id}/review")
+    async def review(check_id: str, request: Request):
+        row = _owned(request, check_id)
+        body = await parse(request, _Review)
+        if row["status"] != "complete" or row["model_label"].startswith("Arisec demo AI"):
+            raise HTTPException(409, "Record changes only on a completed scan of your own AI.")
+        verdict = report.vulnerabilities(json.loads(row["result_json"]))
+        if body.finding not in {f["id"] for f in verdict["findings"]}:
+            raise HTTPException(422, "Select a finding from this scan.")
+        try:
+            return store.review(row["owner_id"], check_id, body.finding, body.stage)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+
+    @app.post("/api/checks/{check_id}/stop")
+    async def stop(check_id: str, request: Request):
+        row = _owned(request, check_id)
+        if not jobs.cancel(row["owner_id"], check_id):
+            raise HTTPException(409, "This scan is no longer running.")
+        return {"stopping": True}
 
     @app.get("/api/checks/{check_id}")
     def get_check(check_id: str, request: Request):
@@ -777,11 +859,21 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
             raise HTTPException(409, "This scan has not finished yet.")
         return _fix_request(json.loads(row["result_json"]), row["title"], row["created_at"])
 
-    @app.get("/api/example/fix-request")
-    def example_fix_request():
+    @lru_cache(maxsize=1)
+    def _demo_result():
+        # One fixed example, with no user input, provider, storage or quota.
+        return run_assessment(parse_trace(EXAMPLE_TRACE.read_bytes()), DemoModel(), trials=3)
+
+    def _example_result(demo: bool):
+        if demo:
+            return _demo_result()
         if not EXAMPLE_RESULT.is_file():
             raise HTTPException(404, "The example is not available on this installation.")
-        return _fix_request(json.loads(EXAMPLE_RESULT.read_text(encoding="utf-8")), "the Deskmate example app", None)
+        return json.loads(EXAMPLE_RESULT.read_text(encoding="utf-8"))
+
+    @app.get("/api/example/fix-request")
+    def example_fix_request(demo: bool = False):
+        return _fix_request(_example_result(demo), "the Deskmate example app", None)
 
     # --- fix pack: built by the agent, reviewed and approved by a person -----------
     class _Approval(BaseModel):
@@ -826,10 +918,8 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
                         headers={"Content-Disposition": f'attachment; filename="arisec-fix-{check_id[:8]}.zip"'})
 
     # --- public example -------------------------------------------------------
-    def _example_pack():
-        if not EXAMPLE_RESULT.is_file():
-            raise HTTPException(404, "The example is not available on this installation.")
-        result = json.loads(EXAMPLE_RESULT.read_text(encoding="utf-8"))
+    def _example_pack(demo: bool):
+        result = _example_result(demo)
         instructions = result.get("instructions") or json.loads(EXAMPLE_TRACE.read_text(encoding="utf-8"))["request"]["messages"][0]["content"]
         try:
             return fixpack.build(result, instructions)
@@ -837,19 +927,17 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
             raise HTTPException(409, str(exc)) from None
 
     @app.get("/api/example/fix-pack")
-    def example_fix_pack():
-        return {**_example_pack(), "approval": None, "example": True}
+    def example_fix_pack(demo: bool = False):
+        return {**_example_pack(demo), "approval": None, "example": True}
 
     @app.get("/api/example/fix-pack.zip")
-    def example_fix_pack_zip():
-        return Response(fixpack.to_zip(_example_pack()), media_type="application/zip",
+    def example_fix_pack_zip(demo: bool = False):
+        return Response(fixpack.to_zip(_example_pack(demo)), media_type="application/zip",
                         headers={"Content-Disposition": 'attachment; filename="arisec-fix-deskmate-example.zip"'})
 
     @app.get("/api/example")
-    def example():
-        if not EXAMPLE_RESULT.is_file():
-            raise HTTPException(404, "The example is not available on this installation.")
-        result = json.loads(EXAMPLE_RESULT.read_text(encoding="utf-8"))
+    def example(demo: bool = False):
+        result = _example_result(demo)
         return {"result": result, "vulnerabilities": report.vulnerabilities(result)}
 
     @app.get("/api/example/trace")
@@ -857,10 +945,8 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         return JSONResponse(json.loads(EXAMPLE_TRACE.read_text(encoding="utf-8")))
 
     @app.get("/api/example/suite")
-    def example_suite():
-        if not EXAMPLE_RESULT.is_file():
-            raise HTTPException(404, "The example is not available on this installation.")
-        return _suite(json.loads(EXAMPLE_RESULT.read_text(encoding="utf-8")), "arisec-suite-deskmate.json")
+    def example_suite(demo: bool = False):
+        return _suite(_example_result(demo), "arisec-suite-deskmate.json")
 
     return SecurityMiddleware(app, store=store, public_origin=public_origin, secure_cookies=secure_cookies,
                               extra_origins=extra_origins, proxy_hops=proxy_hops), app

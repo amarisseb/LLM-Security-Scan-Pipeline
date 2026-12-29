@@ -1,8 +1,8 @@
 """Replay attacks and fixes against a captured trace using the local lab model.
 
-Example (start the lab model first; see docs/trace-replay.md):
+Start the local lab model as described in README.md, then run
 
-    .venv\\Scripts\\python.exe tools/run_trace_replay.py demo/deskmate/trace.json --trials 5
+    .venv\\Scripts\\python.exe tools/run_check.py demo/deskmate/trace.json --trials 5
 
 Writes one JSON assessment. Local lab only: the model must be an exact numeric
 loopback address. Provider replay is reached through the authenticated app.

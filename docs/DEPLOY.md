@@ -1,6 +1,16 @@
 # Putting Arisec on a domain
 
-## Launch checklist (the short version)
+## Choose the deployment mode first
+
+| Mode | Configuration | Availability |
+| --- | --- | --- |
+| Local | Run `python -m arisec.web` on loopback | Local outbox by default. Simulation, optional local lab or provider with a key. |
+| Public preview | Set `ARISEC_DEMO_ONLY = "1"` and the exact HTTPS origin for your preview | Built-in simulated example only. Remove provider keys and any unused SMTP settings from the preview configuration. |
+| Hosted scans | `ARISEC_DEMO_ONLY = "0"` with HTTPS, operator contact and working SMTP | Real provider requests are possible. House keys are optional and incur charges. |
+
+**The checked-in `fly.toml` selects hosted scans and the arisec.io origin.** The container default is overridden. For an isolated preview, set your own app name and origin, enable demo-only mode and review the email settings before deploying. Keep preview and production data separate.
+
+## Launch checklist
 
 **You** (accounts, payment and DNS; none of this can be done for you):
 
@@ -8,7 +18,7 @@
 2. Create a Fly.io account, add a card, install `flyctl`.
 3. Choose an email service that offers SMTP and verify your domain with it (it gives you DNS
    records to add). Confirmation emails cannot come from a `fly.dev` address.
-4. Create one AI provider key for free scans and **set a monthly spending limit** on it in the
+4. If you want to cover free scans, create one AI provider key and **set a monthly spending limit** on it in the
    provider's dashboard. Enter it only with `fly secrets set` on your own computer.
 
 **Then, in order:**
@@ -22,7 +32,7 @@
 4. Invite a handful of people you know first. Tell them it is an early version and that a clean
    result means the attack Arisec tried did not work, not that their AI is secure.
 
-This guide covers **stage 1: a public preview**. Visitors can read the landing page and the
+In **stage 1**, run a public preview. Visitors can read the landing page and the
 example report, create an account and run a full scan of the example app against the
 **Arisec demo AI** (a simulated chatbot). Nothing else runs:
 
@@ -54,8 +64,7 @@ The container runs as an unprivileged user, has a health check on `/`, and conta
 
 ## Fly.io (the chosen host)
 
-`fly.toml` is ready: one machine in London (`lhr`), a volume at `/data`, HTTPS forced, and the
-preview settings. Personal details are set as Fly secrets so they never enter the repository.
+The supplied configuration uses London (`lhr`), a volume at `/data` and HTTPS. Select the intended mode above first. Personal details are set as Fly secrets so they never enter the repository.
 
 ```powershell
 fly auth login                                   # you sign in (opens your browser)

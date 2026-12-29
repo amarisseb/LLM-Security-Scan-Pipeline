@@ -308,7 +308,7 @@ class CheckTests(WebCase):
         self.assertEqual(r.status_code, 422)
         self.assertNotIn(KEY, r.text)
 
-    def test_overview_aggregates_open_and_fixed_findings_per_owner(self):
+    def test_overview_keeps_replayed_findings_open_and_scopes_reviews(self):
         self.sign_up()
         empty = self.client.get("/api/overview").json()
         self.assertEqual((empty["checks"], empty["findings"]), (0, []))
@@ -316,17 +316,25 @@ class CheckTests(WebCase):
         self.finish(r.json()["id"])
         report_only = self.client.get("/api/overview").json()
         self.assertTrue(report_only["findings"])
-        self.assertTrue(all(f["fixed"] is None for f in report_only["findings"]))     # no fix agent on Report
+        self.assertTrue(all(not f["fixed"] and not f["replay_held"] for f in report_only["findings"]))     # no fix agent on Report
         self.assertGreater(report_only["open_counts"]["critical"], 0)
         self.store.set_plan("owner@example.test", "agent")
         r, _ = self.start(tier="agent")
         self.finish(r.json()["id"])
         o = self.client.get("/api/overview").json()
         agent_findings = [f for f in o["findings"] if f["tier"] == "agent"]
-        self.assertTrue(agent_findings and all(f["fixed"] is True for f in agent_findings))
-        self.assertEqual(o["findings"][-1]["fixed"], True)                           # open first, fixed last
+        self.assertEqual(o["completed"], 1)
+        self.assertEqual(o["checks"], 2)
+        self.assertTrue(agent_findings and all(not f["fixed"] and f["replay_held"] for f in agent_findings))
+        path = f"/api/checks/{r.json()['id']}/review"
+        for stage in ("implemented", "staging", "open"):
+            body = {"finding": agent_findings[0]["id"], "stage": stage}
+            self.assertEqual(self.client.post(path, headers=H, json=body).status_code, 200)
+            latest = self.client.get("/api/overview").json()["findings"]
+            self.assertEqual(sum(f["fixed"] for f in latest), int(stage == "staging"))
         intruder = self.other_client()
         self.sign_up("intruder@example.test", client=intruder)
+        self.assertEqual(intruder.post(path, headers=H, json=body).status_code, 404)
         self.assertEqual(intruder.get("/api/overview").json()["findings"], [])
         self.assertEqual(TestClient(self.asgi, base_url=ORIGIN).get("/api/overview").status_code, 401)
 

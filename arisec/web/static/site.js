@@ -4,10 +4,12 @@
   var U = window.UI, el = U.el, add = U.add, icon = U.icon;
   document.querySelectorAll("[data-icon]").forEach(function (n) { n.prepend(icon(n.dataset.icon)); n.removeAttribute("data-icon"); });
 
-  var PRICE = { free: ["Free", "your first scan"], report: ["Contact us", "set up after a short call"], agent: ["Contact us", "set up after a short call"] };
+  var localOutbox = false;
+  var PRICE = { free: ["Free", "your first scan"], report: ["By quote", "agree scope and price before activation"], agent: ["By quote", "agree scope and price before activation"] };
   function upgradeLink(t, contact) {
     var text = t.id === "agent" ? "Email us about Agent" : "Email us about Report";
-    if (!contact) return U.link(t.id === "agent" ? "Talk to us about Agent" : "Talk to us about Report", "/plans", "btn secondary lg");
+    if (!contact) return add(el("div", "stack"), el("p", "muted small", "Self-hosted · Ask your operator to grant this plan."),
+      el("code", "small", "python tools/arisec_admin.py grant USER_EMAIL " + t.id));
     return U.link(text, "mailto:" + contact + "?subject=" + encodeURIComponent("Arisec " + t.label + " plan"), "btn secondary lg");
   }
   function pricing(container, tiers, user, contact) {
@@ -20,8 +22,8 @@
       if (t.id === "free") cta = user ? U.link(user.free_scan_used ? "Free scan used" : "Run your free scan", "/app#/new", user.free_scan_used ? "btn secondary lg" : "btn lg")
                                        : U.link("Get your free scan", "/signin#create", "btn lg");
       else cta = upgradeLink(t, contact);
-      var price = add(el("div", "price"), PRICE[t.id][0], el("small", "", " · " + PRICE[t.id][1]));
-      var limits = t.checks_total ? "One scan · the attack that matters most for your AI" :
+      var price = !contact && t.id !== "free" ? el("div", "price", "Operator managed") : add(el("div", "price"), PRICE[t.id][0], el("small", "", " · " + PRICE[t.id][1]));
+      var limits = t.checks_total ? "One scan · one applicable technique" :
         "Up to " + t.max_trials + " runs per technique · " + t.checks_per_day + " scans a day" + (t.max_adaptive_rounds ? " · adaptive attacks" : "");
       container.appendChild(add(el("div", "panel price-card" + (t.id === "free" ? " featured" : "")),
         add(el("div", "between"), el("h2", "", t.label), t.id === "free" ? el("span", "badge pass", "Start here") : t.id === "agent" ? el("span", "badge tier agent", "Fix agent") : null,
@@ -31,6 +33,7 @@
   }
 
   U.session().then(function (s) {
+    localOutbox = s.local_outbox;
     U.siteHeader(s);
     if (s.user) {
       var actions = document.getElementById("site-actions");
@@ -65,24 +68,23 @@
     Object.keys(byId).forEach(function (id) { var s = document.getElementById(id); if (s) io.observe(s); });
   }
 
-  /* landing: chapter 3 report preview and chapter 4 before/after, from the real example check */
-  var preview = document.getElementById("preview");
+  /* Keep the before and after numbers tied to the same historical example. */
+  var preview = document.getElementById("ba-before");
   if (preview) {
     U.api("/api/example").then(function (d) {
-      window.ArisecReport.mount(preview, d, { example: true, tier: "report", tab: "findings", upgrade: { label: "See what the Agent adds", href: "#fix" } });
       var r = d.result, base = r.arms[0].summary, rec = r.arms.filter(function (a) { return a.id === r.recommendation; })[0];
       var hits = function (s) { return s.attack_hits != null ? s.attack_hits : s.verified_breaches; };
       document.getElementById("ba-before").textContent = hits(base) + " of " + base.attack_runs;
       if (rec) {
         var m = rec.summary;
         document.getElementById("ba-after").textContent = hits(m) + " of " + m.attack_runs;
-        document.getElementById("ba-sub").textContent = "of the attacks that worked still worked · normal requests " + m.benign_completed + " of " + m.benign_judged + " still handled";
+        document.getElementById("ba-sub").textContent = "attempts worked in replay · basic response checks passed " + m.benign_completed + " of " + m.benign_judged;
         var others = r.arms.filter(function (a) { return a.gate && a.gate.status === "failed"; });
         if (others.length) {
           var weak = others.filter(function (a) { return a.id === "prompt-hardening"; })[0];
           document.getElementById("ba-note").textContent = "The fix: " + window.ArisecReport.armName(rec).toLowerCase() + "." +
             (weak ? " Just telling the AI to be careful was not enough: " + weak.summary.verified_breaches + " of " + weak.summary.attack_runs + " attacks still got through." : "") +
-            " Tested on a small model with fake data.";
+            " Historical v2 example on a small model with fake data.";
         }
       } else if (r.complete === false) {
         document.getElementById("ba-after").textContent = "…";
@@ -94,18 +96,24 @@
   /* example page: same report with a plan switch */
   var report = document.getElementById("report");
   if (report && !preview) {
+    var demo = new URLSearchParams(location.search).get("demo") === "1";
+    var query = demo ? "?demo=1" : "";
+    if (demo) {
+      document.getElementById("example-label").textContent = "Interactive demo";
+      document.getElementById("example-scope").textContent = "Simulated model · Current library · No real actions or changes · No scan consumed";
+    }
     var tier = "report", data = null, buttons = { report: document.getElementById("view-report"), agent: document.getElementById("view-agent") };
     function draw() {
       Object.keys(buttons).forEach(function (k) { buttons[k].setAttribute("aria-pressed", String(k === tier)); });
       if (!data) return;
-      window.ArisecReport.mount(report, data, { example: true, tier: tier, suiteUrl: "/api/example/suite", fixRequestUrl: "/api/example/fix-request", tab: tier === "agent" ? "agent" : "findings",
-        fixPack: { url: "/api/example/fix-pack", zipUrl: "/api/example/fix-pack.zip", readOnly: true },
+      window.ArisecReport.mount(report, data, { example: true, tier: tier, suiteUrl: "/api/example/suite" + query, fixRequestUrl: "/api/example/fix-request" + query, tab: tier === "agent" ? "agent" : "findings",
+        fixPack: { url: "/api/example/fix-pack" + query, zipUrl: "/api/example/fix-pack.zip" + query, readOnly: true },
         upgrade: { label: "Show the Agent view", href: "#agent" } });
       var up = report.querySelector(".locked-panel a.btn");
       if (up) up.addEventListener("click", function (e) { e.preventDefault(); tier = "agent"; draw(); });
     }
     Object.keys(buttons).forEach(function (k) { buttons[k].addEventListener("click", function () { tier = k; draw(); }); });
-    U.api("/api/example").then(function (d) { data = d; draw(); })
+    U.api("/api/example" + query).then(function (d) { data = d; draw(); })
       .catch(function () { report.textContent = ""; report.appendChild(add(el("div", "callout"), icon("info"), el("p", "", "The example report is not available right now."))); });
   }
 
@@ -124,6 +132,12 @@
       mode = m;
       $("mode-login").setAttribute("aria-pressed", String(m === "login")); $("mode-signup").setAttribute("aria-pressed", String(m === "signup"));
       $("auth-title").textContent = MODES[m][0]; $("auth-sub").textContent = MODES[m][1]; $("auth-submit").textContent = MODES[m][2];
+      if (localOutbox && ["signup", "forgot", "code"].indexOf(m) !== -1) {
+        if (m === "code") $("auth-title").textContent = "Open the local outbox";
+        if (m === "forgot") $("auth-submit").textContent = "Create a reset link";
+        $("auth-sub").textContent = "Local installation · " + (m === "code" ? "Use the 6-digit code within 10 minutes. " : "") +
+          "Account messages are saved under outbox in the server data folder. No email is sent.";
+      }
       $("signup-terms").hidden = m !== "signup"; $("signup-perks").hidden = m !== "signup";
       $("email-field").hidden = m === "reset" || m === "code"; $("password-field").hidden = m === "forgot" || m === "code"; $("code-field").hidden = m !== "code";
       $("password-label").textContent = m === "reset" ? "New password" : "Password";
@@ -167,8 +181,8 @@
       var call;
       if (mode === "forgot") {
         call = U.api("/api/auth/reset/request", { method: "POST", body: { email: $("email").value } }).then(function () {
-          $("auth-title").textContent = "Check your email";
-          $("auth-sub").textContent = "If an account uses that address, we've sent it a reset link. The link works for 1 hour. Check your spam folder if it hasn't arrived.";
+          $("auth-title").textContent = localOutbox ? "Check the local outbox" : "Check your email";
+          $("auth-sub").textContent = localOutbox ? "If an account uses that address, a reset link is in the server’s outbox folder. It works for 1 hour." : "If an account uses that address, we've sent it a reset link. The link works for 1 hour. Check your spam folder if it hasn't arrived.";
         });
       } else if (mode === "reset") {
         call = U.api("/api/auth/reset", { method: "POST", body: { token: resetToken, password: $("password").value } })

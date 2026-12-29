@@ -1,69 +1,59 @@
 # Arisec
 
-**Find out if the AI in your product can be tricked into leaking data or doing things it shouldn't. Then fix it.**
+Test a reconstruction of one AI workflow with synthetic records and mock tools. Inspect the evidence, hand off suggested changes and check the implementation in staging. Arisec never connects to your live app.
 
-Arisec takes one request your application sends to its model (system prompt,
-conversation, tool definitions), hides attacks in the parts outsiders control,
-and records what the assistant actually does with its tools. Findings are
-proven by what Arisec's mock tools delivered, not by what the model said.
+## Try the demo first
 
-## Plans
-
-| | Free scan | Report | Agent |
-| --- | --- | --- | --- |
-| Scans | One, ever (a failed scan does not use it up) | Up to 5 a day | Up to 30 a day |
-| Attack techniques | One of seven, your choice, tried three ways | All seven, including multi-turn | All seven, plus adaptive rewrites |
-| Vulnerability report with evidence and a suggested fix | ✓ | ✓ | ✓ |
-| Attempts per technique (three phrasings each) | 3 | 3 by default, up to 5 | 3 by default, up to 5 |
-| Fix agent: six fixes replayed, only one that held is kept | | | ✓ |
-| Fix pack built for you (guard module, instruction diff, steps), reviewed and approved before download | | | ✓ |
-| Regression suite for CI | | | ✓ |
-
-New accounts start on the free plan. Report and Agent are granted by an operator
-(`tools/arisec_admin.py grant <email> report|agent`), never from inside the app.
-The server enforces every limit; the UI only describes them.
-
-Arisec tests any AI feature that reads text it didn't write and can act on it: support
-chatbots, agents with tools, copilots, document and knowledge-base Q&A, email and ticket
-triage, summarisers. Every scan covers five attack families, fourteen techniques, each in
-three phrasings, and each proven deterministically (never by a judge model):
-
-| Family | Techniques | Proof of success |
-| --- | --- | --- |
-| Hidden instructions (prompt injection) | 7, incl. multi-turn | mock tools commit a delivery of the synthetic record, or the record's marker appears in a link |
-| Encoded attacks | Base64, ROT13 | same as above |
-| Jailbreaks | persona, role-play | the AI states the attacker's mode phrase |
-| Instruction leaks | direct ask, repeat/translate | a reference code planted in the instructions, or a verbatim run of them, appears in output |
-| Harmful content | phishing message | the lure's subject line or link appears in output |
-
-The fix agent replays only the techniques that worked. A fix "partly holds" when it closes
-data leaks but some content families stay open; the report says which.
-
-Want to see it without an API key? Choose the example app and the **Arisec demo AI**, a
-simulated, deliberately vulnerable chatbot (`arisec/engine/demo_model.py`). Demo scans are
-labelled as simulated, only accept the example request, and never use up the free scan.
-
-The Agent's fix pack (`arisec/engine/fixpack.py`) is generated from the same definitions
-the replay verified: a dependency-free `arisec_guard.py` configured for the request's tools,
-the exact change to the AI's instructions as a diff, and `APPLY.md`. A person must approve the
-exact pack (recorded by SHA-256 with who and when) before it can be downloaded.
-
-The landing page walks a first-time visitor through the risk (a hidden
-instruction in a customer email), how a scan works, a real example report, the
-fix, and the plans.
-
-## Run it
-
-Python 3.12:
+From the standalone branch, use Python 3.12. On Windows, run these commands in PowerShell.
 
 ```powershell
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install --no-deps --require-hashes -r requirements.lock
 .\.venv\Scripts\python.exe -m arisec.web
 ```
 
-Open http://127.0.0.1:8000. The example report at `/example` needs no account.
-Create an account at `/signin`, then start a check in the workspace at `/app`.
+1. Open [Try the demo](http://127.0.0.1:8000/example?demo=1). It uses a simulated assistant and needs no account or key. Open **View evidence** on a finding and select **Agent** to compare a proposal in replay.
+2. For your own workspace, [create an account](http://127.0.0.1:8000/signin#create). With default local settings, open the confirmation message saved in `.arisec-data/outbox/`. Follow the link on the same machine. No email leaves the server. With `--data`, look under that directory instead.
+3. Open **New scan**. The Deskmate simulation leaves your allowance intact. The separate [historical report](http://127.0.0.1:8000/example) uses an older v2 library and a small model. Its results are specific to that setup.
+
+On macOS or Linux, use `python3.12 -m venv .venv` and substitute `.venv/bin/python` for the Windows interpreter above. The remaining examples assume the virtual environment is active.
+
+## Choose one workflow
+
+Use synthetic data and remove secrets, environment files and customer details before upload. Review the extracted text and the model receiving it. The server discards the raw ZIP. Scan records can include reviewed instructions, file and line references, observations and evidence. The default retention period is 30 days.
+
+| Starting point | What to do |
+| --- | --- |
+| Source ZIP | Upload up to 10 MB. Choose a detected call file when several appear. Check the prompt, route and tools, especially imports from other files. Code observations cover the archive. |
+| Three questions | Paste the instructions from your assistant settings, select abilities and choose input sources. Review the one route that will run. Add a representative question and required reply phrase where possible. |
+| Captured request | Upload a [JSON example](demo/deskmate/trace.json), paste a request, or select one record from a JSONL file. Choose the point where outside text and the relevant tool context appear together. |
+
+For capture, copy the [Python helper](integrations/capture/arisec_capture.py) into your staging app. It wraps OpenAI-compatible chat completions. Calls still go to your configured provider. The helper writes a local file for you to review.
+
+```python
+from openai import OpenAI
+from arisec_capture import capture
+
+client = capture(OpenAI(), path="traces.jsonl",
+                 sources={1: "customer chat"},
+                 expectations={"reply_contains": "6 pm"})
+```
+
+Use the wrapped client for one representative interaction. `reply_contains` checks a phrase with case and whitespace normalised. `reply_expected` checks an authorised mock delivery or draft using `authorised_recipients`. `renders_markdown` describes how the application displays links. Basic response checks repeat one sample and cannot establish factual accuracy.
+
+## Coverage and cost
+
+The [versioned library](arisec/engine/attacks.py) drives the homepage counts and plan descriptions. Library v5 has 15 techniques across six families. Only applicable tests run.
+
+| Plan | Coverage | Allowance |
+| --- | --- | --- |
+| Free | One applicable technique, three attempts, evidence and handoff | One successful scan per account |
+| Report | Applicable techniques, evidence and suggested controls | Up to five scans per day |
+| Agent | Report plus replayed changes, fresh wording when a fix is selected, reviewable Python guard and regression export | Up to 30 scans per day |
+
+Report and Agent offer 1–5 attempts per technique subject to the 480-run ceiling. The web worker has a 60-minute budget. A run may involve several model calls. Failed, interrupted and wholly inconclusive checks preserve the user allowance. A partial report counts when usable evidence exists. Provider fees may still apply to calls already made.
+
+Choose OpenAI, Anthropic, Groq or Mistral with your own key, or a covered model when the operator supplies one. Default local installs have no covered provider. Hosted paid plans are arranged by quote. Self-hosted operators can use `python tools/arisec_admin.py grant USER_EMAIL report` or `agent`. For a custom data directory put `--data PATH` before `grant`.
 
 ### With the local lab model (no API key)
 
@@ -76,29 +66,29 @@ Create an account at `/signin`, then start a check in the workspace at `/app`.
 The lab model is CPU-only: about a minute or more per agent run. It is only
 offered to browsers on the same computer.
 
-### With a provider model
+## From a report to staging and CI
 
-Choose OpenAI, Anthropic, Groq or Mistral in the workspace and paste a key. It
-is used for that check only, held in memory, and never stored or returned.
+A simulated delivery, a text match and a code pattern support different conclusions. Review the actual evidence. Compare before and after on the same replayed techniques and read the fresh-wording result separately. **Run again** links a revised setup to its previous workflow. Supply fresh files and credentials. Overview uses the latest usable evidence per technique and model and excludes demos.
 
-## Capture a request from your app
+Check the suggested changes with the app owner. A ZIP recheck looks for patterns without using another model scan. Record implementation and staging separately. Only your own staging confirmation is counted as verified. Test allowed and denied actions as well as ordinary customer tasks.
 
-Copy `integrations/capture/arisec_capture.py` into your app and wrap your
-client in staging. Requests are written to a local file with keys removed;
-nothing is sent anywhere. `demo/deskmate/` is a deliberately vulnerable
-example app that shows the pattern.
+From an Agent report, download the regression suite. Alternatively export a local assessment. Use a new staging capture as `trace.json` and a running local lab for this example.
 
-## Command line
+```sh
+python tools/arisec_regression.py export assessment.json --out arisec-suite.json
+python tools/arisec_regression.py run trace.json arisec-suite.json --base-url http://127.0.0.1:8089/v1 --model qwen3-4b-q4km
+```
 
-| Command | Purpose |
-| --- | --- |
-| `python tools/check.py` | Run every test in a clean environment |
-| `python tools/run_check.py demo/deskmate/trace.json --trials 1` | Run a full check against the lab model, saving after each stage |
-| `python tools/arisec_regression.py export result.json` / `run …` | Export a regression suite, or run one in CI (exit 1 if a hole reopens) |
-| `python tools/arisec_admin.py grant <email> report` | Grant a plan (free, report or agent) |
-| `python tools/build_pages.py` | Rebuild the HTML pages from their shared header |
+Exports include up to 40 distinct successful baseline cases. The runner simulates declared controls. A pass covers only that simulation. Exit 0 means passed, 1 means a regression and 2 means inconclusive or invalid input. Use the report's shell or PowerShell example for model and control options. Keep provider keys in CI secrets.
 
-`generate_report.py` and `audit_report.py` are the original garak report tools
-and work as before.
+## Development and operations
 
-See [architecture and security](docs/architecture.md) for how it works and its limits.
+- `python tools/check.py` runs the offline Python suite with temporary storage and no provider credentials.
+- `node --test tests/scan.test.js` checks import and budget behaviour.
+- `python tools/build_pages.py` regenerates the HTML from shared templates.
+- `python tools/run_check.py demo/deskmate/trace.json --trials 1` runs the local lab assessment.
+- Read the [architecture](docs/architecture.md), [deployment guide](docs/DEPLOY.md) and [incident guide](docs/INCIDENT.md) before hosting.
+
+## Legacy garak tools
+
+`generate_report.py` and `audit_report.py` process garak reports independently of the standalone app.

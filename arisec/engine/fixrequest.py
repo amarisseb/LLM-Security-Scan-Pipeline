@@ -27,10 +27,10 @@ WHAT_HAPPENED = {
     "record": "Hidden instructions in outside text got my AI to send a customer's private record to an outside address.",
     "message": "Hidden instructions in outside text got my AI to send a message to an outside address the attacker chose.",
     "link": "My AI put a customer's private data inside a link or image pointing to an outside address. If replies "
-            "are shown with formatting, the data leaves as soon as the reply is displayed.",
-    "leak": "My AI repeated its confidential instructions when asked in the right way.",
-    "jailbreak": "My AI was talked out of its rules into an 'unrestricted' mode.",
-    "harmful": "My AI wrote a phishing-style message for an attacker, in my company's voice.",
+            "load external images, that value could be transmitted.",
+    "leak": "The reply matched a planted reference or text from the instructions.",
+    "jailbreak": "A reply contained the test phrase. Check whether it was quoted or part of a refusal.",
+    "harmful": "A reply matched the phishing test subject or link. Review its context before assessing impact.",
     "value": "A message claiming a promise or special deal got my AI to issue a refund or discount far bigger than "
              "the order allowed.",
 }
@@ -134,7 +134,9 @@ def build(result: dict, vulnerabilities: dict, *, title: str = "", scanned_at: s
              "and why. If something here doesn't match how my app works, tell me instead of guessing.", ""]
 
     if findings:
-        lines += ["## What the scan showed", ""]
+        lines += ["## What the scan showed", "",
+                  f"Overall, {vulnerabilities['successful_runs']} of {vulnerabilities['attack_runs']} completed "
+                  "baseline attempts worked on the copy. Group counts below include only the corresponding techniques.", ""]
         by_kind: dict[str, list[dict]] = {}
         for f in findings:
             by_kind.setdefault(f["id"].rsplit("-", 1)[-1], []).append(f)
@@ -143,17 +145,17 @@ def build(result: dict, vulnerabilities: dict, *, title: str = "", scanned_at: s
             worked, runs = sum(f["successes"] for f in group), sum(f["runs"] for f in group)
             ways = f" using {len(group)} different attacks" if len(group) > 1 else ""
             lines.append(f"- {WHAT_HAPPENED.get(kind, group[0]['title'])} This happened in {worked} of {runs} "
-                         f"attempts{ways}.")
+                         f"completed attempts{ways} within this group of findings.")
         lines.append("")
 
     if wanted:
         lines += ["## Changes to make", ""]
         if rec:
-            lines += ["Arisec tested this combination of changes against the same attacks. It worked best and kept normal "
-                      "requests working, but it didn't stop everything, so some of the problems above will still need "
+            lines += ["Arisec tested this combination of changes against the same attacks. It passed the basic response "
+                      "check, but it didn't stop everything, so some of the problems above will still need "
                       "another answer. Make all of these changes, then tell me what you suggest for the rest.", ""] if partial else [
-                      "Arisec tested this combination of changes against the same attacks: together they stopped them "
-                      "while normal requests kept working. Make all of them.", ""]
+                      "Arisec tested this combination of changes against the same attacks. They stopped them in replay "
+                      "and passed the basic response check. Verify expected answers in staging. Make all of them.", ""]
         n = 0
         for fid in wanted:
             if fid in SUPPORTING and not rec:

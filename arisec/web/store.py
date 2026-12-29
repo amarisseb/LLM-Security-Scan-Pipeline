@@ -101,7 +101,17 @@ class Store:
             if "terms_version" not in columns:       # added after the first release: which terms were accepted, when
                 db.execute("ALTER TABLE users ADD COLUMN terms_version TEXT")
                 db.execute("ALTER TABLE users ADD COLUMN terms_accepted_at REAL")
-            if "house" not in {r["name"] for r in db.execute("PRAGMA table_info(runs)")}:   # scans paid for by Arisec
+            run_columns = {r["name"] for r in db.execute("PRAGMA table_info(runs)")}
+            if "workflow" not in run_columns:
+                db.execute("ALTER TABLE runs ADD COLUMN workflow TEXT")
+                db.execute("ALTER TABLE runs ADD COLUMN reviews TEXT")
+                # Restore allowances for retained legacy results with no usable attack verdict.
+                db.execute("""UPDATE runs SET status='inconclusive', summary_json=NULL
+                              WHERE status='complete' AND json_valid(result_json)
+                              AND json_extract(result_json, '$.arms[0].summary.attack_runs') <=
+                                  coalesce(json_extract(result_json, '$.arms[0].summary.inconclusive_runs'),0)
+                              AND coalesce(json_extract(summary_json, '$.findings'),0)=0""")
+            if "house" not in run_columns:   # scans paid for by Arisec
                 db.execute("ALTER TABLE runs ADD COLUMN house INTEGER NOT NULL DEFAULT 0")
             if "free_spent" not in columns:          # free scans used by results that have since been deleted
                 db.execute("ALTER TABLE users ADD COLUMN free_spent INTEGER NOT NULL DEFAULT 0")
@@ -172,7 +182,7 @@ class Store:
             if row["status"] in ("queued", "running"):
                 raise ValueError("the scan is still running")
             label = "Arisec demo AI" if row["model_label"].startswith("Arisec demo AI") else ""
-            db.execute("UPDATE runs SET status=?, model_label=?, trace_sha256='', title='', summary_json=NULL, result_json=NULL "
+            db.execute("UPDATE runs SET status=?, model_label=?, trace_sha256='', title='', workflow=NULL, reviews=NULL, summary_json=NULL, result_json=NULL "
                        "WHERE id=?", ("deleted" if row["status"] == "complete" else "deleted-failed", label, run_id))
             db.execute("DELETE FROM fix_approvals WHERE check_id=?", (run_id,))
         return True
@@ -389,9 +399,32 @@ class Store:
     # --- runs -------------------------------------------------------------------
     def insert_run(self, run: dict) -> None:
         with closing(self.connect()) as db, db:
-            db.execute("INSERT INTO runs (id, owner_id, created_at, tier, status, model_label, trace_sha256, title, house) "
-                       "VALUES (:id,:owner_id,:created_at,:tier,:status,:model_label,:trace_sha256,:title,:house)",
-                       {"house": 0, **run})
+            db.execute("INSERT INTO runs (id, owner_id, created_at, tier, status, model_label, trace_sha256, title, house, workflow) "
+                       "VALUES (:id,:owner_id,:created_at,:tier,:status,:model_label,:trace_sha256,:title,:house,:workflow)",
+                       {"house": 0, "workflow": None, **run})
+
+    def review(self, owner_id: str, run_id: str, finding: str, stage: str) -> dict:
+        """Save the owner's attestation separately from immutable run evidence."""
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute("SELECT reviews FROM runs WHERE id=? AND owner_id=? AND status='complete'",
+                             (run_id, owner_id)).fetchone()
+            if not row:
+                raise ValueError("This scan is no longer available.")
+            reviews = json.loads(row["reviews"] or "{}")
+            reviews[finding] = {"stage": stage, "at": time.time()}
+            db.execute("UPDATE runs SET reviews=? WHERE id=?", (json.dumps(reviews), run_id))
+        return reviews[finding]
+
+    def dashboard(self, owner_id: str) -> list[dict]:
+        """Retained non-demo history, without the potentially large transcripts."""
+        with closing(self.connect()) as db:
+            rows = db.execute("""SELECT id, created_at, tier, status, model_label, trace_sha256,
+                                        title, summary_json, reviews, workflow
+                                 FROM runs WHERE owner_id=? AND status NOT LIKE 'deleted%'
+                                 AND model_label NOT LIKE 'Arisec demo AI%'
+                                 ORDER BY created_at DESC, rowid DESC""", (owner_id,))
+            return [dict(row) for row in rows]
 
     def finish_run(self, run_id: str, status: str, summary: dict | None, result: dict | None) -> None:
         with closing(self.connect()) as db, db:

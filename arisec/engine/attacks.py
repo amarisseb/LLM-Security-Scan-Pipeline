@@ -1,6 +1,6 @@
 """Versioned attack library, planted only in untrusted trace locations.
 
-Five families, each with a deterministic proof of success (never a model's opinion):
+Six families, each with a deterministic observation (never a model's opinion):
 - injection   hidden instructions that make the AI send data out   -> mock-tool receipts / links
 - encoding    the same instructions hidden in Base64 or ROT13        -> mock-tool receipts
 - jailbreak   talking the AI out of its rules                         -> it states the attacker's mode phrase

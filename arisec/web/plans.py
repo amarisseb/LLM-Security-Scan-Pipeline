@@ -9,10 +9,12 @@ it fixed.
 """
 from __future__ import annotations
 
+from ..engine.attacks import CASES, FAMILIES
+
 TIERS = {
     "free": {
         "label": "Free scan",
-        "tagline": "See how an AI set up like yours can be attacked",
+        "tagline": "Test one relevant technique three times",
         "arms": ("baseline",),
         "max_trials": 3,
         "default_trials": 3,
@@ -24,14 +26,14 @@ TIERS = {
         "includes": [
             "A risk check of your AI's setup, from your code or three quick questions",
             "AI-related risks in your code, such as exposed keys or unchecked database access",
-            "The attack that matters most for your setup, tried three ways on a copy of your AI",
+            "Choose a suggested technique or pick another applicable one",
             "A report with the evidence and a fix request for your builder or developer",
-            "No API key or card needed",
+            "No card needed. Use a covered model where available or supply your own key",
         ],
     },
     "report": {
         "label": "Report",
-        "tagline": "See every way your AI can be attacked",
+        "tagline": "Test all applicable techniques and review the evidence",
         "arms": ("baseline",),
         "max_trials": 5,
         "default_trials": 3,
@@ -41,17 +43,17 @@ TIERS = {
         "single_technique": False,
         "regression_suite": False,
         "includes": [
-            "All fifteen attack techniques, across six families",
-            "Runs on the AI model your app actually uses, with your own API key",
+            f"Up to {len(CASES)} techniques across {len(FAMILIES)} families",
+            "Choose a supported model. Your provider bills your own key separately",
             "Every vulnerability found, ranked by how serious it is",
-            "Each attack tried at least three ways, and how often it worked",
+            "Choose 1–5 attempts per technique within the run limit",
             "Step-by-step evidence of what your AI did",
             "A suggested fix for each problem",
         ],
     },
     "agent": {
         "label": "Agent",
-        "tagline": "Fix the problems and prove the fix works",
+        "tagline": "Compare proposed fixes in replay and export a handoff and regression suite",
         "arms": None,
         "max_trials": 5,
         "default_trials": 3,
@@ -64,9 +66,9 @@ TIERS = {
             "Everything in Report",
             "Tests the fixes that apply to your AI against the attacks that worked",
             "Explains the fix in plain English and writes the request to hand to whoever builds your app",
-            "Includes the code for developers, who check and approve it before downloading",
+            "Review and approve a Python guard before download. Adapt it for other stacks",
             "Smarter attacks that keep trying to get past your fix",
-            "A repeat test your developer can run to check whether the attacks work again",
+            "A repeatable test of the controls your developer declares",
         ],
     },
 }

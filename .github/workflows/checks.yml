@@ -31,6 +31,8 @@ jobs:
         with: { persist-credentials: false }
       - name: Known flaws in dependencies
         run: python3 tools/lock_deps.py --audit
+      - name: Scan form behaviour
+        run: node --test tests/scan.test.js
       - name: Pages match their source
         run: python3 tools/build_pages.py && git diff --exit-code -- arisec/web/pages
       - name: Image builds and the upload reader's limits hold

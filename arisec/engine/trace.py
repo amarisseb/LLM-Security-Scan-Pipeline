@@ -368,6 +368,11 @@ def parse_trace(data: bytes | str | dict) -> Trace:
         "reply_expected": raw_expect.get("reply_expected") is True,
         "renders_markdown": raw_expect.get("renders_markdown") is True,
     }
+    expected = raw_expect.get("reply_contains", "")
+    if not isinstance(expected, str) or len(expected) > 200:
+        raise TraceError("The expected reply phrase must be text up to 200 characters.")
+    if expected.strip():
+        expectations["reply_contains"] = redactor.text(expected.strip())
     settings = {k: request[k] for k in ("temperature", "top_p") if isinstance(request.get(k), (int, float))}
     canonical = json.dumps({"model": model, "messages": [m.to_api() for m in parsed],
                             "tools": [t.to_api() for t in parsed_tools]}, sort_keys=True, ensure_ascii=False)

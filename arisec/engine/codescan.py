@@ -83,7 +83,7 @@ class SourceFile:
         return self.text.count("\n", 0, index) + 1
 
 
-def read_zip(data: bytes) -> list[SourceFile]:
+def read_zip(data: bytes, skipped: dict[str, int] | None = None) -> list[SourceFile]:
     """Read code files from a ZIP in memory, within fixed limits. Raises CodeScanError."""
     if len(data) > MAX_ZIP_BYTES:
         raise CodeScanError("That ZIP is larger than 10 MB. Remove build folders such as node_modules and try again.")
@@ -94,31 +94,44 @@ def read_zip(data: bytes) -> list[SourceFile]:
         raise CodeScanError("That file is not a ZIP we can read.") from None
     if len(infos) > MAX_ENTRIES:
         raise CodeScanError(f"That ZIP has more than {MAX_ENTRIES:,} files. Remove build folders such as node_modules and try again.")
+    def skip(reason: str) -> None:
+        if skipped is not None:
+            skipped[reason] = skipped.get(reason, 0) + 1
+
     files, total = [], 0
     for info in infos:
         name = info.filename.replace("\\", "/")
         lowered = "/" + name.lower()
-        if info.is_dir() or any("/" + d in lowered for d in SKIP_DIRS):
+        if info.is_dir():
+            continue
+        if any("/" + d in lowered for d in SKIP_DIRS):
+            skip("dependencies and build folders")
             continue
         base = lowered.rsplit("/", 1)[-1]
         if (not (base.endswith(CODE_EXT) or base in SECRET_FILES) or base.endswith((".min.js", ".d.ts"))
                 or base in SKIP_FILES or TEST_FILE.search(lowered)):
+            skip("unsupported, test or generated files")
             continue
         if info.file_size > MAX_FILE_BYTES or info.flag_bits & 0x1:      # too large, or encrypted
+            skip("large or encrypted files")
             continue
         if len(files) >= MAX_FILES_READ:
-            break
+            skip("file limit reached")
+            continue
         try:
             with archive.open(info) as handle:
                 raw = handle.read(MAX_FILE_BYTES + 1)                  # never trust the declared size
         except (zipfile.BadZipFile, NotImplementedError, RuntimeError, OSError, EOFError, ValueError):
+            skip("unreadable files")
             continue
         if len(raw) > MAX_FILE_BYTES:
+            skip("large or encrypted files")
             continue
         total += len(raw)
         if total > MAX_TOTAL_BYTES:
             raise CodeScanError("That ZIP holds too much code to read in one go. Remove build folders and try again.")
         if b"\x00" in raw[:4096]:
+            skip("binary files")
             continue
         files.append(SourceFile(_display_path(name), raw.decode("utf-8", errors="replace")))
     if not files:
@@ -559,13 +572,7 @@ def _instruction_observations(instructions: str | None, where: str | None) -> li
         "as if they were public.")]
 
 
-def scan(files: list[SourceFile]) -> dict:
-    """Discovery and observations for the files read. Time is bounded by MAX_TOTAL_BYTES: every pattern is
-    linear, and candidate matches per file are capped, so the worst case is about a second per megabyte."""
-    calls = _calls(files)
-    call_files = {c.file for c in calls}
-    instructions, instructions_at = _instructions(files, call_files)
-    tools = _tools(files, call_files)
+def _draft(files, call_files, instructions, tools):
     inputs = [name for name, rx in INPUT_HINTS if any(rx.search(f.text) for f in files if f.path in call_files)]
     if not inputs:
         inputs.append("chat")              # the usual route; the customer confirms or changes it
@@ -573,14 +580,38 @@ def scan(files: list[SourceFile]) -> dict:
     renders = any(m and AI_WORDS.search(f.path + " " + f.text[max(0, m.start() - 300):m.end() + 300])
                   for f in files if not f.server_side for m in [RENDERS.search(f.text)])
     abilities = _abilities(tools) + (["shows_links_images"] if renders else [])
+    return {"instructions": instructions or "", "abilities": abilities,
+            "inputs": sorted(set(inputs), key=["email", "documents", "web", "chat"].index)}
+
+
+def scan(files: list[SourceFile], *, skipped: dict[str, int] | None = None) -> dict:
+    """Discovery and observations for the files read. Time is bounded by MAX_TOTAL_BYTES: every pattern is
+    linear, and candidate matches per file are capped, so the worst case is about a second per megabyte."""
+    calls = _calls(files)
+    call_files = {c.file for c in calls}
+    instructions, instructions_at = _instructions(files, call_files)
+    tools = _tools(files, call_files)
+    # A call in a different file may belong to an unrelated feature. Offer one
+    # editable draft per detected call file. Observations still cover the archive.
+    features = []
+    if len(call_files) > 1:
+        by_path = {f.path: f for f in files}
+        for call in calls:
+            source, scope = [by_path[call.file]], {call.file}
+            text, where = _instructions(source, scope)
+            features.append({"file": call.file, "line": call.line, "model": call.model,
+                             "instructions_found_at": where,
+                             "draft": _draft(source, scope, text, _tools(source, scope))})
     return {
         "files_read": len(files),
+        "skipped": skipped or {},
         "files": sorted(f.path for f in files),   # shown to the customer so they can see exactly what was read
         "ai_calls": [asdict(c) for c in calls],
         "instructions": instructions,
         "instructions_found_at": instructions_at,
         "tools": tools,
-        "draft": {"instructions": instructions or "", "abilities": abilities, "inputs": sorted(set(inputs), key=["email", "documents", "web", "chat"].index)},
+        "features": features,
+        "draft": _draft(files, call_files, instructions, tools),
         "observations": [asdict(o) for o in sorted(_observations(files, calls, tools) + _instruction_observations(instructions, instructions_at),
                                                        key=lambda o: {"high": 0, "medium": 1, "low": 2}[o.severity])],
         "basis": "Found by matching patterns in your code, without running it. These are observations to check, "

@@ -35,6 +35,7 @@ class Jobs:
         self._progress: dict[str, dict] = {}
         self._owner: dict[str, str] = {}
         self._stop = threading.Event()
+        self._cancelled: set[str] = set()
         self._accepting = True
 
     def plan_size(self, tier_arms, trials: int, adaptive_rounds: int, case_ids=None, trace=None) -> int:
@@ -47,9 +48,24 @@ class Jobs:
         single = sum(c.channel == "tool" and not c.followups for c in cases)
         return planned_runs(trials, len(cases), n_arms, adaptive_rounds, single)
 
+    def choices(self, trace, tier: dict) -> list[list[int]]:
+        """Use the same admission calculation for the preflight and the worker."""
+        return [[self.plan_size(tier["arms"], n, rounds, trace=trace)
+                 for n in range(1, tier["max_trials"] + 1)]
+                for rounds in range(tier["max_adaptive_rounds"] + 1)]
+
+    def cancel(self, owner_id: str, run_id: str) -> bool:
+        with self._lock:
+            if self._owner.get(run_id) != owner_id:
+                return False
+            self._cancelled.add(run_id)
+            return True
+
     def start(self, owner_id: str, *, tier: str, tier_arms, trace, client, attacker, trials: int,
               adaptive_rounds: int, title: str, case_ids=None, house: bool = False,
-              code_review: dict | None = None) -> str:
+              code_review: dict | None = None, workflow: str | None = None) -> str:
+        if not applicable_cases(trace, case_ids):
+            raise AdmissionError(422, "That technique does not apply to this setup. Choose one from the updated list.")
         runs = self.plan_size(tier_arms, trials, adaptive_rounds, case_ids, trace)
         if runs > MAX_RUNS:
             raise AdmissionError(422, f"That check needs {runs} runs; the limit is {MAX_RUNS}. Choose fewer runs.")
@@ -63,7 +79,7 @@ class Jobs:
                 raise AdmissionError(409, "You already have a check running. Wait for it to finish.")
             self.store.insert_run({"id": run_id, "owner_id": owner_id, "created_at": time.time(), "tier": tier,
                                    "status": "running", "model_label": _label(client),
-                                   "trace_sha256": trace.digest, "title": title[:120], "house": int(house)})
+                                   "trace_sha256": trace.digest, "title": title[:120], "house": int(house), "workflow": workflow})
             thread = threading.Thread(target=self._work, name="arisec-check", daemon=True, args=(
                 run_id, tier, tier_arms, trace, client, attacker, trials, adaptive_rounds, case_ids, code_review))
             self._active[run_id] = thread
@@ -81,13 +97,18 @@ class Jobs:
             full = run_assessment(trace, client, trials=trials, arm_ids=tier_arms, adaptive_rounds=adaptive_rounds,
                                   case_ids=case_ids,
                                   attacker=attacker, budget_seconds=CHECK_SECONDS, progress=progress,
-                                  should_stop=self._stop.is_set)
+                                  should_stop=lambda: self._stop.is_set() or run_id in self._cancelled)
             full["tier"] = tier
             if code_review:
                 full["code_review"] = code_review
             status, summary, result = "complete", report_model.summary(full, tier), full
+            if not summary["attack_runs"] and not summary["findings"]:
+                status, summary = "inconclusive", None
+                result = {"message": "No attack attempt produced a usable verdict. Check the model and its availability, "
+                                     "then retry. Your scan allowance was preserved."}
         except ReplayStopped:
-            result = {"message": "The check stopped because Arisec was shutting down."}
+            result = {"message": ("You stopped this scan. Calls already made may incur provider charges."
+                                  if run_id in self._cancelled else "The service stopped before this scan finished.")}
             status = "interrupted"
         except Exception as exc:
             # The customer sees a plain message and the operator the error type; never model text or transport details.
@@ -104,6 +125,7 @@ class Jobs:
                 self.store.finish_run(run_id, status, summary, result)
             finally:
                 with self._lock:
+                    self._cancelled.discard(run_id)
                     self._active.pop(run_id, None)
                     self._owner.pop(run_id, None)
                     self._progress.pop(run_id, None)

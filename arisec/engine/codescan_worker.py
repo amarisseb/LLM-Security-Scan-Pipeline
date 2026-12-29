@@ -76,8 +76,9 @@ def _main() -> None:
     header = json.loads(sys.stdin.buffer.readline())
     data = sys.stdin.buffer.read(codescan.MAX_ZIP_BYTES + 1)
     try:
-        files = codescan.read_zip(data)
-        result = codescan.scan(files) if header["mode"] == "scan" else fixcheck.check(files, **header["options"])
+        skipped = {}
+        files = codescan.read_zip(data, skipped)
+        result = codescan.scan(files, skipped=skipped) if header["mode"] == "scan" else fixcheck.check(files, **header["options"])
         out = {"result": result}
     except codescan.CodeScanError as exc:
         out = {"error": str(exc)}
