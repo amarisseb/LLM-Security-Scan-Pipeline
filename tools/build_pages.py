@@ -315,7 +315,7 @@ SECURITY = SITE_HEADER + """
     <ul>
       <li>Where account mail is enabled, signing in from a new browser needs a code as well as your password.</li>
       <li>Repeated wrong passwords block new browsers from that account for 15 minutes.</li>
-      <li>You can sign out of every browser at once from the Plan page.</li>
+      <li>You can sign out of every browser at once from <a href="/app#/account">Account &amp; security</a>.</li>
       <li>We log security events and are alerted when there are unusually many.</li>
     </ul>
 
@@ -409,7 +409,7 @@ TERMS = SITE_HEADER + """
     <p>Arisec is provided as it is. To the extent the law allows, we aren't liable for indirect or consequential losses, or for loss of data, profit or business, arising from your use of Arisec. Nothing in these terms limits liability that can't be limited by law, such as for death or personal injury caused by negligence, or for fraud.</p>
 
     <h2>8. Your data</h2>
-    <p>How we handle your data is explained in our <a href="/privacy">privacy notice</a>. You can delete your account at any time from the Plan page.</p>
+    <p>How we handle your data is explained in our <a href="/privacy">privacy notice</a>. You can delete your account at any time from <a href="/app#/account">Account &amp; security</a>.</p>
 
     <h2>9. Changes and law</h2>
     <p>If we change these terms, we'll update this page and its date, and ask you to accept important changes. These terms are governed by the law of England and Wales.</p>

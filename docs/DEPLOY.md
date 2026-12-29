@@ -79,7 +79,7 @@ The site is then at `https://arisec.fly.dev`. For a custom domain later:
 `ARISEC_PUBLIC_ORIGIN` in `fly.toml` and deploy again.
 
 Erasure request by email: `fly ssh console -C "python tools/arisec_admin.py --data /data delete someone@example.com --yes"`.
-People can also delete their own account from the Plan page.
+People can also delete their own account from **Account & security**.
 
 ## Steps (any host)
 
