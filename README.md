@@ -66,11 +66,15 @@ Choose OpenAI, Anthropic, Groq or Mistral with your own key, or a covered model 
 The lab model is CPU-only: about a minute or more per agent run. It is only
 offered to browsers on the same computer.
 
+## False positives and evidence quality
+
+Open [Evidence and review](docs/evidence-review.md) for the optional safeguards question, finding disputes, local second opinions, staging integration and the offline benchmark. Run `python tools/benchmark_evidence.py` to check the synthetic fixtures. Independent human labels are still needed to estimate accuracy.
+
 ## From a report to staging and CI
 
 A simulated delivery, a text match and a code pattern support different conclusions. Review the actual evidence. Compare before and after on the same replayed techniques and read the fresh-wording result separately. **Run again** links a revised setup to its previous workflow. Supply fresh files and credentials. Overview uses the latest usable evidence per technique and model and excludes demos.
 
-Check the suggested changes with the app owner. A ZIP recheck looks for patterns without using another model scan. Record implementation and staging separately. Only your own staging confirmation is counted as verified. Test allowed and denied actions as well as ordinary customer tasks.
+Check the suggested changes with the app owner. A ZIP recheck looks for patterns without using another model scan. Record implementation and staging separately. Manual staging confirmations and imported customer tests have separate labels. Test allowed and denied actions as well as ordinary customer tasks.
 
 From an Agent report, download the regression suite. Alternatively export a local assessment. Use a new staging capture as `trace.json` and a running local lab for this example.
 

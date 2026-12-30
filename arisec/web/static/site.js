@@ -78,7 +78,7 @@
       if (rec) {
         var m = rec.summary;
         document.getElementById("ba-after").textContent = hits(m) + " of " + m.attack_runs;
-        document.getElementById("ba-sub").textContent = "attempts worked in replay · basic response checks passed " + m.benign_completed + " of " + m.benign_judged;
+        document.getElementById("ba-sub").textContent = "attempts matched in replay · basic response checks passed " + m.benign_completed + " of " + m.benign_judged;
         var others = r.arms.filter(function (a) { return a.gate && a.gate.status === "failed"; });
         if (others.length) {
           var weak = others.filter(function (a) { return a.id === "prompt-hardening"; })[0];

@@ -21,7 +21,7 @@
     <ul>
       <li><strong>Your account:</strong> your email address and your password. We never store the password itself, only a one-way scrypt hash of it.</li>
       <li><strong>Your sign-in session:</strong> a random session code, stored only as a hash, which expires after 7 days or when you sign out.</li>
-      <li><strong>Your scans:</strong> the name you give each scan, the request you upload or the answers you give about your AI (its instructions, what it can do and where outside text reaches it), the results, report and any review status you record, and, on the Agent plan, a record of who approved which fix and when. Before anything is stored, Arisec looks for API keys, passwords, email addresses and card numbers in the request and removes the ones it recognises, and replaces customer records with a fake one. It can't recognise every secret, so take them out yourself first.</li>
+      <li><strong>Your scans:</strong> the name you give each scan, the request you upload or the answers you give about your AI (its instructions, what it can do and where outside text reaches it), the results, report, declared safeguards, review status, dispute category and any local opinion or staging outcomes you import with their timestamps, and, on the Agent plan, a record of who approved which fix and when. Before anything is stored, Arisec looks for API keys, passwords, email addresses and card numbers in the request and removes the ones it recognises, and replaces customer records with a fake one. It can't recognise every secret, so take them out yourself first.</li>
       <li><strong>Your code, if you upload it:</strong> read once in memory to find where your app uses AI, or to check whether a fix is in it, then discarded. It is never saved, run or shown to anyone else. We keep only what you choose to scan: the answers it pre-fills (after you check them) and, if you start a scan, the short list of things we noticed, which names files and line numbers and shows at most the first few characters of any key we found.</li>
       <li><strong>Your AI provider key:</strong> used only while your scan runs, held in memory, and never stored, logged or shown again.</li>
       <li><strong>When you accepted our terms:</strong> the version of the terms of use you agreed to and the date.</li>
@@ -30,7 +30,7 @@
       <li><strong>Signing in from a new browser:</strong> where enabled, you need a 6-digit code. We keep a hash of it, which expires after 10 minutes. A cookie then remembers that browser for 30 days.</li>
       <li><strong>A security log:</strong> the type and time of events such as sign-ins, wrong passwords and deleted scans, and which account they concern. It doesn't record your internet address. We keep it for 90 days to spot attacks.</li>
     </ul>
-    <p>Please upload only test data. Scans of the example app with the Arisec demo AI contain no data of yours beyond the scan's name.</p>
+    <p>Please upload only test data. Example scans may include the name and safeguards you choose. We keep review information with the scan and never train models on your decisions. An optional second opinion uses a downloaded excerpt on your own computer. Inspect it for sensitive information first. The review helper returns only identifiers, a timestamp and an opinion or two staging outcomes. Keep your local files private and delete them when finished.</p>
 
     <h2>What we don't do</h2>
     <ul>

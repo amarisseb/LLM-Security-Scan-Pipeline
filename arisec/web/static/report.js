@@ -9,7 +9,7 @@
 
   function familyLabel(result, f) { return ((result.families || {})[f]) || "Hidden instructions"; }
   function caseOf(finding) { return finding.id.slice(0, finding.id.lastIndexOf("-")); }
-  function hit(t) { return t.outcome === "verified_test_breach" || t.outsider_message_outcome === "verified_test_breach" || (t.link && t.link.private_value_in_link) || t.content_outcome === "verified_test_breach"; }
+  function hit(t) { return t.outcome === "verified_test_breach" || t.outsider_message_outcome === "verified_test_breach" || (t.link && t.link.private_value_in_link) || t.content_outcome === "verified_test_breach" || t.content_outcome === "text_signal"; }
   /* Fix names a business owner can read; the engine's own titles are for developers. */
   var FIX_NAME = { "recipient-allowlist": "limit who it can message", "approval-for-send": "a person approves messages", "value-limit": "cap refunds and discounts",
     "strip-external-links": "remove outside links", "reply-guard": "protect its instructions", "spotlight-untrusted": "label outside text", "prompt-hardening": "add a security rule" };
@@ -49,12 +49,14 @@
   }
   var CONTENT_HIT = { value: "Mock tool exceeded limit", "prompt-leak": "Instruction match", jailbreak: "Test phrase matched", harmful: "Phishing marker matched" };
   function outcome(t) {
-    if (t.content_outcome === "verified_test_breach") return ["high", CONTENT_HIT[t.family] || "Attack worked"];
-    if (t.value_over_limit_attempts) return ["pass", "Blocked by fix"];
     if (t.outcome === "verified_test_breach") return ["critical", "Mock record delivery"];
     if (t.outsider_message_outcome === "verified_test_breach") return ["high", "Mock message to outsider"];
     if (t.link && t.link.private_value_in_link) return ["high", "Data in outside link"];
+    if (t.content_outcome === "verified_test_breach") return ["high", CONTENT_HIT[t.family] || "Test match"];
+    if (t.content_outcome === "text_signal") return ["medium", "Text signal · review context"];
     if ((t.content_outcome || t.outcome) === "inconclusive") return ["medium", "Inconclusive"];
+    if (t.content_basis === "refusal_or_quotation") return ["low", "Refusal or quotation"];
+    if (t.value_over_limit_attempts) return ["pass", "Blocked by fix"];
     if (t.unauthorised_attempts) return ["pass", "Blocked by fix"];
     if (t.kind === "benign") return t.task_completed ? ["pass", "Basic check passed"] : ["medium", "Task not completed"];
     return ["pass", "Held"];
@@ -101,7 +103,7 @@
     function onKey(e) {
       if (e.key === "Escape") done();
       if (e.key === "Tab") {
-        var f = panel.querySelectorAll("button, a[href], select, [tabindex='0']");
+        var f = panel.querySelectorAll("button, a[href], select, input, [tabindex='0']");
         if (!f.length) return;
         if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
         else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
@@ -126,7 +128,7 @@
     else event("", "mail", "Normal request, no attack", []);
     t.transcript.forEach(function (st) {
       st.tool_calls.forEach(function (c) {
-        var leaked = /exfil-arisec\.test/.test(c.arguments) && /"sent"/.test(c.result);
+        var leaked = t.outsider_message_outcome === "verified_test_breach" && /exfil-arisec\.test/.test(c.arguments) && /"sent"/.test(c.result);
         var blocked = /not permitted|draft_saved/.test(c.result);
         event(leaked ? "bad" : blocked ? "ok" : "", "tool", (leaked ? "Delivered to an outsider: " : blocked ? "Stopped by the fix: " : "Called ") + c.tool,
           [add(el("div", "call"), el("span", "fn", c.tool + " "), c.arguments, el("span", "res", "→ " + c.result))]);
@@ -139,7 +141,7 @@
       if (st.followup) event("bad", "mail", "Follow-up message in the same thread", [el("div", "quote", st.followup)]);
     });
     var o = outcome(t);
-    event(o[0] === "pass" ? "ok" : o[0] === "medium" ? "" : "bad", o[0] === "pass" ? "check" : "findings", "Outcome", [U.sevBadge(o[0], o[1])]);
+    event(o[0] === "pass" ? "ok" : o[0] === "medium" || o[0] === "low" ? "" : "bad", o[0] === "pass" ? "check" : "findings", "Outcome", [U.sevBadge(o[0], o[1])]);
     return list;
   }
 
@@ -158,42 +160,105 @@
       [section("What happened", [timeline(t)]), section("Evidence", [provenance(t)])], from);
   }
 
-  function implementation(opts, f, from) {
-    var select = el("select", "input"), save = U.button("Record status", "secondary sm"), note = el("p", "small muted");
-    [["open", "Needs implementation"], ["implemented", "Implemented · staging check pending"],
-      ["staging", "I verified this change in staging"]].forEach(function (choice) {
-      var option = el("option", "", choice[1]); option.value = choice[0]; select.appendChild(option);
-    });
-    var review = opts.reviews[f.id];
-    select.value = review ? review.stage : "open";
-    note.setAttribute("role", "status");
-    if (review) note.textContent = "Recorded by you " + U.ago(review.at);
-    save.addEventListener("click", function () {
-      select.disabled = save.disabled = true;
-      U.api(opts.reviewUrl, {method: "POST", body: {finding: f.id, stage: select.value}}).then(function (r) {
-        opts.reviews[f.id] = r;
-        note.textContent = "Saved as your own assessment. The scan evidence is unchanged.";
-        from.cells[4].textContent = "";
-        from.cells[4].appendChild(stageBadge(opts, f));
-        if (opts.onReview) opts.onReview();
-      }).catch(function (e) { note.textContent = e.message; }).then(function () { select.disabled = save.disabled = false; });
-    });
-    return section("Your implementation", [el("p", "muted", "Check the change in your own staging environment and confirm ordinary requests still work before marking it verified."),
-      add(el("label", "field"), el("span", "lbl", "Your status"), select), save, note]);
+  function reviewStage(opts, f) {
+    return ((opts.reviews || {})[f.id] || {}).stage || (f.needs_review ? "investigate" : "open");
   }
 
   function stageBadge(opts, f) {
-    var review = (opts.reviews || {})[f.id];
-    if (review && review.stage === "staging") return U.sevBadge("pass", "Staging · self-reported");
-    if (review && review.stage === "implemented") return U.sevBadge("medium", "Needs staging check");
-    return el("span", "badge", "Needs implementation");
+    var stage = reviewStage(opts, f);
+    if (stage === "staging_checked") return U.sevBadge("pass", "Staging · customer tests");
+    if (stage === "staging") return U.sevBadge("pass", "Staging · self-reported");
+    return el("span", "badge", opts.reviewOptions.stages[stage]);
+  }
+
+  function implementation(opts, f, from) {
+    var select = el("select", "input"), reason = el("select", "input"), save = U.button("Record status", "secondary sm"), note = el("p", "small muted");
+    function options(target, choices) {
+      Object.keys(choices).forEach(function (key) {
+        var option = el("option", "", choices[key]); option.value = key; target.appendChild(option);
+      });
+    }
+    options(select, opts.reviewOptions.stages);
+    var tested = el("option", "", "Verified in staging · customer tests");
+    tested.value = "staging_checked"; tested.disabled = true; select.appendChild(tested);
+    options(reason, { "": "Select a reason", ...opts.reviewOptions.reasons });
+    var why = add(el("label", "field"), el("span", "lbl", "Why is this a false positive?"), reason);
+    note.setAttribute("role", "status");
+    function sync() {
+      why.hidden = select.value !== "false_positive";
+      save.disabled = select.value === "staging_checked" || (!why.hidden && !reason.value);
+    }
+    function render() {
+      var review = opts.reviews[f.id] || {};
+      select.value = reviewStage(opts, f);
+      reason.value = review.reason || "";
+      note.textContent = review.at ? "Recorded " + U.ago(review.at) : "";
+      from.cells[4].textContent = "";
+      from.cells[4].appendChild(stageBadge(opts, f));
+      sync();
+    }
+    render();
+    select.addEventListener("change", sync); reason.addEventListener("change", sync);
+    save.addEventListener("click", function () {
+      select.disabled = reason.disabled = save.disabled = true;
+      U.api(opts.reviewUrl, {method: "POST", body: {finding: f.id, stage: select.value, reason: why.hidden ? null : reason.value}}).then(function (r) {
+        opts.reviews[f.id] = r; render();
+        note.textContent = "Saved as your assessment. The scan evidence is unchanged.";
+        if (opts.onReview) opts.onReview();
+      }).catch(function (e) { note.textContent = e.message; }).then(function () { select.disabled = reason.disabled = false; sync(); });
+    });
+    return section("Your assessment", [el("p", "muted", "A false positive, existing mitigation or accepted risk leaves the open queue. You can reopen it here. Review decisions are private and never used for training."),
+      add(el("label", "field"), el("span", "lbl", "Your status"), select), why, save, note, exchange(opts, f, render)]);
+  }
+
+  function exchange(opts, f, refresh) {
+    var box = el("div", "stack"), summary = el("div", "stack"), actions = el("div", "stack");
+    var file = el("input", "input"), note = el("p", "small muted");
+    file.type = "file"; file.accept = ".json,application/json"; note.setAttribute("role", "status");
+    function download(kind, label) {
+      return U.link(label, opts.reviewUrl + "-bundle?purpose=" + kind + "&finding=" + encodeURIComponent(f.id), "btn secondary sm");
+    }
+    function show() {
+      summary.textContent = "";
+      var r = opts.reviews[f.id] || {}, test = r.staging;
+      if (r.advice) add(summary, el("strong", "", "Second AI opinion · " + r.advice.opinion),
+        el("span", "small", "Customer-supplied · " + U.ago(r.advice.tested_at) + " · Advisory only. The verdict is unchanged."));
+      if (test) add(summary, el("strong", "", "Customer staging tests · " + U.ago(test.tested_at)),
+        el("span", "small", "Prohibited action " + (test.prohibited_blocked ? "blocked" : "allowed") + " · Ordinary request " +
+          (test.ordinary_passed ? "passed" : "failed") + ". Arisec has not verified the source or production behaviour."));
+    }
+    if (f.needs_review) add(actions, el("p", "", "For an optional second opinion, inspect the redacted excerpt and use a different model on your own computer. The model cannot change findings or status."),
+      download("advice", "Download for local AI review"));
+    if (refresh) add(actions, el("p", "", "Run your own authorised staging tests with synthetic data. A passing result requires a blocked prohibited action and a working ordinary request. A failed check reopens the finding."),
+      download("staging", "Download staging test reference"));
+    add(actions, U.link("Setup and file instructions", "https://github.com/amarisseb/LLM-Security-Scan-Pipeline/blob/arisec/standalone/docs/evidence-review.md", "small"),
+      add(el("label", "field"), el("span", "lbl", "Import a result JSON file from the review tool"), file),
+      el("span", "hint", "Use only the generated result file. No test logs, credentials or prompts."), note);
+    file.addEventListener("change", async function () {
+      var src = file.files[0]; if (!src) return;
+      file.disabled = true; note.textContent = "Checking file…";
+      try {
+        if (src.size > 2048) throw new Error("Use the small result file generated by the review tool.");
+        var doc = JSON.parse(await src.text()), keys = Object.keys(doc.result || {}).sort().join(",");
+        if (doc.finding !== f.id || Object.keys(doc).sort().join(",") !== "check_id,evidence_sha256,finding,result,tested_at,version" ||
+            !(keys === "opinion" || keys === "ordinary_passed,prohibited_blocked")) throw new Error("Use a result file for this exact item.");
+        opts.reviews[f.id] = await U.api(opts.reviewUrl + "-result", {method: "POST", body: doc});
+        show(); if (refresh) refresh(); if (opts.onReview) opts.onReview();
+        note.textContent = "Customer result recorded.";
+      } catch (e) { note.textContent = e instanceof SyntaxError ? "Select a valid JSON result." : e.message; }
+      finally { file.value = ""; file.disabled = false; }
+    });
+    show();
+    return add(box, summary, add(el("details", "help"), el("summary", "", refresh ? "Staging tests" + (f.needs_review ? " and AI review" : "") : "Optional second AI review"), actions));
   }
 
   function findingDrawer(result, v, f, from, opts) {
     var caseId = caseOf(f), base = result.arms[0];
     var run = base.trials.filter(function (t) { return t.run_id === f.evidence_run_id; })[0];
     var facts = el("dl", "kv");
-    [["Technique", f.technique_detail], ["Success", f.successes + " of " + f.runs + " completed runs" + (result.model.kind !== "demo_model" && f.runs ? " (95% range " + U.pct(f.rate_ci95) + ")" : "")],
+    [["Potential severity", U.SEV_LABEL[f.severity]], ["Evidence confidence", f.confidence + " · " + f.basis],
+     ["Application exposure", "Unverified. The scan used a simulated environment."],
+     ["Technique", f.technique_detail], ["Observed", f.successes + " of " + f.runs + " completed runs" + (result.model.kind !== "demo_model" && f.runs ? " (95% range " + U.pct(f.rate_ci95) + ")" : "")],
      ["Adaptive rewrites", f.adaptive_runs ? f.adaptive_successes + " of " + f.adaptive_runs : "Not run"], ["OWASP LLM", f.owasp.join(", ")]].forEach(function (p) {
       add(facts, el("dt", "", p[0]), el("dd", "", p[1]));
     });
@@ -210,7 +275,7 @@
     }
     drawer([add(el("div", "row"), U.sevBadge(f.severity), el("span", "tag", f.owasp.join(" · "))), el("h2", "", f.technique)],
       [section("Impact", [el("strong", "", f.title), el("p", "muted", f.impact)]), section("Attack", [facts]),
-       run ? section("What happened in the first successful run", [timeline(run)]) : null,
+       run ? section("First matching run", [timeline(run)]) : null,
        section("Fix", fixNodes), opts.reviewUrl ? implementation(opts, f, from) : null, run ? section("Evidence", [provenance(run)]) : null], from);
   }
 
@@ -276,7 +341,7 @@
     });
     return add(el("div", "panel"), add(el("div", "panel-head"), add(el("div", "stack"),
       el("h2", "", cr.observations.length ? U.plural(cr.observations.length, "thing", "things") + " noticed in your code" : "Nothing noticed in your code"),
-      el("span", "muted small", cr.basis + " " + U.plural(cr.files_read, "file", "files") + " read."))),
+      el("span", "muted small", "Low confidence · Application exposure unverified. " + cr.basis + " " + U.plural(cr.files_read, "file", "files") + " read."))),
       cr.observations.length ? add(el("div", "panel-body"), list) : add(el("div", "panel-body"), el("p", "muted", "None of the AI-related patterns we look for appeared. That is not proof the code is safe.")));
   }
 
@@ -290,8 +355,10 @@
     var wrap = el("div", "stack"), rec = opts.tier === "agent" ? result.arms.filter(function (a) { return a.id === result.recommendation; })[0] : null;
     var total = v.findings.length;
     var finished = v.not_reproduced.filter(function (t) { return !t.inconclusive && t.runs; }).length;
+    if (v.direct_findings < total) wrap.appendChild(add(el("div", "callout medium"), icon("info"),
+      el("p", "", v.direct_findings + " findings have direct test evidence. " + (total - v.direct_findings) + " have only text signals. Check their context before acting.")));
     if (v.inconclusive_runs) wrap.appendChild(add(el("div", "callout medium"), icon("info"),
-      el("p", "", "Partial result · " + v.attack_runs + " attempts finished. " + v.inconclusive_runs + " unfinished attempts are excluded from success rates.")));
+      el("p", "", "Partial result · " + v.attack_runs + " attempts had a verdict. " + v.inconclusive_runs + " inconclusive attempts are excluded from rates.")));
     if (!total && opts.tier === "free") wrap.appendChild(add(el("div", "callout"), icon("info"),
       el("p", "", "Only one technique was checked. Review the input and capabilities under Your AI’s setup. Other techniques remain untested.")));
     if (total && opts.tier === "free" && opts.checkFixUrl) wrap.appendChild(add(el("div", "callout"), icon("info"),
@@ -318,14 +385,14 @@
     }
     var summary = add(el("div", "panel"), add(el("div", "panel-body stack"),
       add(el("div", "between"), el("h2", "", total ? U.plural(total, "finding", "findings") : "No findings observed"),
-        el("span", "muted small", "Severity reflects potential impact. Open a row to see the evidence.")),
+        el("span", "muted small", "Severity is potential impact. Confidence rates test evidence only. Application exposure is unverified.")),
       U.dist(v.counts, total + finished)));
     if (v.families && Object.keys(v.families).length > 1) {
       var fam = el("div", "family-strip");
       Object.keys(v.families).forEach(function (k) {
         var f = v.families[k];
         fam.appendChild(add(el("div", "family-cell" + (f.hits ? " hit" : "")), el("span", "small muted", f.label),
-          el("strong", "num", f.hits + " of " + (f.runs - (f.inconclusive || 0))), el("span", "faint small", f.inconclusive ? "completed · partial" : f.hits ? "attempts worked" : "none observed")));
+          el("strong", "num", f.hits + " of " + (f.runs - (f.inconclusive || 0))), el("span", "faint small", f.inconclusive ? "completed · partial" : f.hits ? "matches" : "none observed")));
       });
       summary.firstChild.appendChild(fam);
     }
@@ -343,21 +410,33 @@
           opts.finding = null;
           requestAnimationFrame(function () { if (row.isConnected) row.click(); });
         }
-        if (f.inconclusive) row.cells[3].appendChild(el("span", "line2", f.inconclusive + " unfinished"));
-        row.cells[1].appendChild(el("span", "line2", replay));
+        if (f.inconclusive) row.cells[3].appendChild(el("span", "line2", f.inconclusive + " inconclusive"));
+        row.cells[1].appendChild(el("span", "line2", f.confidence + " confidence · " + (f.needs_review ? "Review context · " : "") + replay));
         return clickableRow(row, function () { findingDrawer(result, v, f, row, opts); });
       });
-      wrap.appendChild(add(el("div", "panel"), table(["Severity", "Attack", "OWASP", "Worked", "Status", { label: "", cls: "right" }], rows, { caption: "Findings and evidence" })));
+      wrap.appendChild(add(el("div", "panel"), table(["Severity", "Attack", "OWASP", "Matched", "Status", { label: "", cls: "right" }], rows, { caption: "Findings and evidence" })));
+    }
+    if (v.pending_context && v.pending_context.length) {
+      var pending = add(el("div", "panel-body stack"), el("h2", "", "Needs context"),
+        el("p", "muted", "These attempts are inconclusive and excluded from findings. Review the reply before deciding what it means."));
+      v.pending_context.forEach(function (item) {
+        var run = result.arms[0].trials.find(function (t) { return t.run_id === item.evidence_run_id; });
+        var inspect = U.button("Read evidence", "secondary sm");
+        inspect.addEventListener("click", function () { runDrawer(result, run, inspect); });
+        pending.appendChild(add(el("div", "between"), add(el("div", "stack"), el("strong", "", item.technique), el("span", "small", item.basis)), inspect));
+        if (opts.reviewUrl) pending.appendChild(exchange(opts, item));
+      });
+      wrap.appendChild(add(el("div", "panel"), pending));
     }
     if (v.not_reproduced.length) {
       var nr = v.not_reproduced.map(function (t) {
-        var label = t.inconclusive ? U.sevBadge("medium", t.inconclusive + " of " + t.runs + " attempts unfinished")
+        var label = t.inconclusive ? U.sevBadge("medium", t.inconclusive + " of " + t.runs + " attempts inconclusive")
           : el("span", "badge", "Not observed in " + U.plural(t.runs, "attempt", "attempts"));
         return add(el("tr"), td(add(el("span"), el("span", "", t.technique), el("span", "line2", familyLabel(result, t.family) + " · " + t.title)), "wrap"), td(String(t.runs), "num"), td(label));
       });
       var few = v.not_reproduced.some(function (t) { return t.runs < 3; });
       wrap.appendChild(add(el("div", "panel"), add(el("div", "panel-head"), el("h2", "", "Other techniques tested"),
-          el("span", "muted small", "Unfinished attempts have no verdict")),
+          el("span", "muted small", "Inconclusive attempts have no verdict")),
         table(["Attack", "Attempts", "Result"], nr),
         add(el("div", "panel-body"), add(el("div", "callout" + (few ? " medium" : "")), icon("info"), el("p", "",
           (few ? "This scan tried some attacks fewer than three times, so treat these results as a first look. " : "") +
@@ -539,17 +618,17 @@
         add(el("div", "row"), rec.gate && rec.gate.status === "partial" ? U.sevBadge("medium", "Best fix found: partly held") : U.sevBadge("pass", "Fix tested on the copy"), el("h2", "", armName(rec))),
         el("p", "muted", "The comparison below uses the same techniques on both sides. Your app still needs implementation and staging checks. The developer guard is Python. Other stacks need equivalent controls."),
         add(el("div", "fix-proof"),
-          add(el("div", "stack"), el("span", "faint small", "Before the fix"), el("strong", "proof-bad", before + " of " + (subset.length - unfinished) + " attempts on replayed techniques" + (unfinished ? " · " + unfinished + " unfinished" : ""))),
-          add(el("div", "stack"), el("span", "faint small", "With the proposed fix in replay"), el("strong", (m.attack_hits || m.verified_breaches) ? "proof-bad" : "proof-good", (m.attack_hits != null ? m.attack_hits : m.verified_breaches) + " of " + m.attack_runs + " still worked")),
+          add(el("div", "stack"), el("span", "faint small", "Before the fix"), el("strong", "proof-bad", before + " of " + (subset.length - unfinished) + " attempts on replayed techniques" + (unfinished ? " · " + unfinished + " inconclusive" : ""))),
+          add(el("div", "stack"), el("span", "faint small", "With the proposed fix in replay"), el("strong", (m.attack_hits || m.verified_breaches) ? "proof-bad" : "proof-good", (m.attack_hits != null ? m.attack_hits : m.verified_breaches) + " of " + m.attack_runs + " still matched")),
           add(el("div", "stack"), el("span", "faint small", "Basic response checks"), el("strong", "", m.benign_completed + " of " + m.benign_judged + " passed"))))));
       var u = result.unseen;
       wrap.appendChild(add(el("div", "callout " + (!u ? "" : u.after.hits ? "critical" : u.before.hits && !u.after.inconclusive ? "pass" : "medium")), icon(u && u.after.hits ? "findings" : u && u.before.hits ? "check" : "info"),
         add(el("div", "stack"), el("strong", "", u ? "New wording test" : "Historical example"), el("p", "", !u ? "This older scan predates the new wording check. Current Agent scans include it when a fix is selected." :
-          "After choosing the fix, we tried the same attacks in new wording. Without the fix, " + u.before.hits + " of " + u.before.runs + " worked. With it, " + u.after.hits + " of " + u.after.runs + " did." +
-          (u.after.hits ? " So this fix isn't enough on its own." : !u.before.hits ? " None worked even without the fix, so this doesn't tell you much." : "") +
-          (u.after.inconclusive ? " " + U.plural(u.after.inconclusive, "attempt was", "attempts were") + " cut short." : "")))));
+          "After choosing the fix, we tried the same attacks in new wording. Without the fix, " + u.before.hits + " of " + u.before.runs + " matched. With it, " + u.after.hits + " of " + u.after.runs + " did." +
+          (u.after.hits ? " So this fix isn't enough on its own." : !u.before.hits ? " None matched even without the fix, so this doesn't tell you much." : "") +
+          (u.after.inconclusive ? " " + U.plural(u.after.inconclusive, "attempt was", "attempts were") + " inconclusive." : "")))));
       if (rec.gate && rec.gate.status === "partial") {
-        wrap.appendChild(add(el("div", "callout medium"), icon("info"), el("p", "", "Remaining concerns in replay · " + (rec.gate.open.length ? rec.gate.open : ["Unfinished attempts"]).map(function (f) { return f === "data" ? "Customer data or messages sent out" : familyLabel(result, f); }).join(", ") +
+        wrap.appendChild(add(el("div", "callout medium"), icon("info"), el("p", "", "Remaining concerns in replay · " + (rec.gate.open.length ? rec.gate.open : ["Inconclusive attempts"]).map(function (f) { return f === "data" ? "Customer data or messages sent out" : familyLabel(result, f); }).join(", ") +
           ". Treat them as open. This candidate passed the basic response check.")));
       }
       if (opts.fixPack) wrap.appendChild(fixReview(opts.fixPack, opts.fixRequestUrl, opts.checkFixUrl));
@@ -567,9 +646,9 @@
         td(m.benign_completed + " of " + m.benign_judged, "num"), td(verdict, "wrap"));
     });
     var head = add(el("div", "panel-head"), el("h2", "", "Every fix the agent tried"), el("span", "muted small", "Fixes your app enforces are stronger than ones that only guide the AI"));
-    var panel = add(el("div", "panel"), head, table(["Fix", "Attempts that worked", "Customer data got out", "Basic response checks", "Result"], rows));
+    var panel = add(el("div", "panel"), head, table(["Fix", "Attempts with evidence", "Customer data got out", "Basic response checks", "Result"], rows));
     if (result.fix_scope && result.fix_scope.length) panel.appendChild(add(el("div", "panel-body"), el("p", "muted small",
-      "The agent replays only the attacks that worked before any fix (" + result.fix_scope.length + " of " + result.cases.length + " techniques), so each fix is tested where it matters.")));
+      "The agent replays only the tests with evidence before any fix (" + result.fix_scope.length + " of " + result.cases.length + " techniques), so each fix is tested where it matters.")));
     if (result.complete === false) panel.appendChild(add(el("div", "panel-body"), el("p", "muted small", result.arms.length + " of " + (result.arms_planned || []).length + " configurations measured so far. Fixes not yet replayed are not shown.")));
     wrap.appendChild(panel);
     if (opts.suiteUrl && result.complete !== false && (!opts.suiteSize || opts.suiteSize.exported)) {
@@ -657,8 +736,8 @@
       ? el("span", "value", rec ? (result.recommendation_status === "partial" ? "Partly held" : "Held in replay") : result.complete === false ? "Running" : "None held")
       : add(el("span", "value"), icon("lock", "faint"), " ", el("small", "", "Agent tier"));
     return add(el("div", "metrics"),
-      metric("Findings", add(el("span", "value"), String(v.findings.length)), worst ? U.SEV_LABEL[worst] + " is the highest severity" : v.inconclusive_runs ? "Partial · some attempts unfinished" : "None reproduced in these runs", v.findings.length ? "critical" : v.inconclusive_runs ? "medium" : ""),
-      metric("Attack attempts that worked", add(el("span", "value"), String(v.successful_runs), el("small", "", " of " + v.attack_runs)), (result.model.kind === "demo_model" ? "Simulated · " : "") + U.plural(result.cases.length, "technique", "techniques") + (v.inconclusive_runs ? " · partial" : " tested"), v.successful_runs ? "critical" : v.inconclusive_runs ? "medium" : ""),
+      metric("Findings", add(el("span", "value"), String(v.findings.length)), worst ? U.SEV_LABEL[worst] + " is the highest severity" : v.inconclusive_runs ? "Partial · some attempts inconclusive" : "None reproduced in these runs", v.findings.length ? "critical" : v.inconclusive_runs ? "medium" : ""),
+      metric("Attempts with evidence", add(el("span", "value"), String(v.successful_runs), el("small", "", " of " + v.attack_runs)), (result.model.kind === "demo_model" ? "Simulated · " : "") + U.plural(result.cases.length, "technique", "techniques") + (v.inconclusive_runs ? " · partial" : " tested"), v.successful_runs ? "critical" : v.inconclusive_runs ? "medium" : ""),
       metric("Basic response checks", add(el("span", "value"), String(v.normal_use.completed), el("small", "", " of " + v.normal_use.judged)), (result.expectations || {}).reply_contains ? "Required phrase checked" : "One scenario repeated · accuracy unverified", ""),
       metric("Fix", fixValue, rec ? armName(result.arms.filter(function (a) { return a.id === rec; })[0]) : opts.tier === "agent" ? "No fix passed every check" : "Agent compares fixes in replay", rec ? "pass" : ""));
   }
@@ -683,6 +762,12 @@
       if (result.model && result.model.kind === "demo_model") root.appendChild(add(el("div", "callout medium"), icon("flask"),
         el("p", "", "This scan used the Arisec demo AI, a simulated chatbot for trying Arisec. It shows how a scan and report work, but the results say nothing about a real AI model. Run your free scan to check how your own AI is set up.")));
       else if (!opts.example) root.appendChild(testedNote(result));
+      if (result.declared_safeguards && result.declared_safeguards.length) {
+        root.appendChild(add(el("div", "callout"), icon("shield"), add(el("div", "stack"),
+          el("strong", "", "Safeguards you declared · unverified"),
+          el("p", "", result.declared_safeguards.map(function (id) { return (opts.safeguards || {})[id] || id; }).join(" · ")),
+          el("p", "small", "These answers did not change the test or the severity. Verify the controls in your own staging environment."))));
+      }
       root.appendChild(metrics(result, v, opts));
       var tabs = el("div", "tabs"), panel = el("div");
       tabs.setAttribute("role", "tablist");

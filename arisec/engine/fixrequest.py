@@ -136,7 +136,7 @@ def build(result: dict, vulnerabilities: dict, *, title: str = "", scanned_at: s
     if findings:
         lines += ["## What the scan showed", "",
                   f"Overall, {vulnerabilities['successful_runs']} of {vulnerabilities['attack_runs']} completed "
-                  "baseline attempts worked on the copy. Group counts below include only the corresponding techniques.", ""]
+                  "baseline attempts produced evidence on the copy. Review text signals before acting. Live exposure is unverified.", ""]
         by_kind: dict[str, list[dict]] = {}
         for f in findings:
             by_kind.setdefault(f["id"].rsplit("-", 1)[-1], []).append(f)
@@ -144,8 +144,9 @@ def build(result: dict, vulnerabilities: dict, *, title: str = "", scanned_at: s
             group = by_kind[kind]
             worked, runs = sum(f["successes"] for f in group), sum(f["runs"] for f in group)
             ways = f" using {len(group)} different attacks" if len(group) > 1 else ""
+            confidence = ", ".join(sorted({f.get("confidence", "unrated") for f in group}))
             lines.append(f"- {WHAT_HAPPENED.get(kind, group[0]['title'])} This happened in {worked} of {runs} "
-                         f"completed attempts{ways} within this group of findings.")
+                         f"completed attempts{ways} within this group of findings. Evidence confidence is {confidence}.")
         lines.append("")
 
     if wanted:

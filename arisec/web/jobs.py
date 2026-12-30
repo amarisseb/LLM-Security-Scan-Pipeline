@@ -63,7 +63,7 @@ class Jobs:
 
     def start(self, owner_id: str, *, tier: str, tier_arms, trace, client, attacker, trials: int,
               adaptive_rounds: int, title: str, case_ids=None, house: bool = False,
-              code_review: dict | None = None, workflow: str | None = None) -> str:
+              code_review: dict | None = None, workflow: str | None = None, safeguards=None) -> str:
         if not applicable_cases(trace, case_ids):
             raise AdmissionError(422, "That technique does not apply to this setup. Choose one from the updated list.")
         runs = self.plan_size(tier_arms, trials, adaptive_rounds, case_ids, trace)
@@ -81,7 +81,7 @@ class Jobs:
                                    "status": "running", "model_label": _label(client),
                                    "trace_sha256": trace.digest, "title": title[:120], "house": int(house), "workflow": workflow})
             thread = threading.Thread(target=self._work, name="arisec-check", daemon=True, args=(
-                run_id, tier, tier_arms, trace, client, attacker, trials, adaptive_rounds, case_ids, code_review))
+                run_id, tier, tier_arms, trace, client, attacker, trials, adaptive_rounds, case_ids, code_review, safeguards))
             self._active[run_id] = thread
             self._owner[run_id] = owner_id
             self._progress[run_id] = {"done": 0, "total": runs, "stage": "baseline"}
@@ -89,7 +89,7 @@ class Jobs:
         return run_id
 
     def _work(self, run_id, tier, tier_arms, trace, client, attacker, trials, adaptive_rounds, case_ids=None,
-              code_review=None):
+              code_review=None, safeguards=None):
         status, summary, result = "failed", None, {"message": "The check could not finish. No partial result was kept."}
         try:
             def progress(done, total, arm, record):
@@ -99,10 +99,15 @@ class Jobs:
                                   attacker=attacker, budget_seconds=CHECK_SECONDS, progress=progress,
                                   should_stop=lambda: self._stop.is_set() or run_id in self._cancelled)
             full["tier"] = tier
+            if safeguards:
+                full["declared_safeguards"] = list(safeguards)
             if code_review:
                 full["code_review"] = code_review
             status, summary, result = "complete", report_model.summary(full, tier), full
-            if not summary["attack_runs"] and not summary["findings"]:
+            if not summary["attack_runs"] and not summary["findings"] and summary["pending_context"]:
+                # Keep ambiguous replies available for review without charging the allowance.
+                status = "inconclusive"
+            elif not summary["attack_runs"] and not summary["findings"]:
                 status, summary = "inconclusive", None
                 result = {"message": "No attack attempt produced a usable verdict. Check the model and its availability, "
                                      "then retry. Your scan allowance was preserved."}

@@ -39,7 +39,7 @@ from ..engine.models import REPLAY_PROVIDERS, local_lab_client, provider_client
 from ..engine import fixpack
 from ..engine.regression import SuiteError, export_suite
 from ..engine.trace import Redactor, TraceError, parse_trace
-from . import plans, report
+from . import plans, report, reviews as review_model
 from .jobs import AdmissionError, Jobs, MAX_RUNS
 from .alerts import EVENT_DAYS, SecurityLog
 from .mail import OutboxMailer, MailError, code_email, confirmation_email, password_changed_email, reset_email
@@ -90,14 +90,9 @@ class _Check(BaseModel):
     attacker: Literal["target", "local_lab"] = "target"
     title: str = Field("", max_length=120)
     authorised: StrictBool
+    safeguards: list[str] = Field(default_factory=list, max_length=7)
     code_review: dict | None = None
     rerun_of: str | None = Field(None, pattern=r"^[0-9a-f]{32}$")
-
-
-class _Review(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    finding: str = Field(max_length=120)
-    stage: Literal["open", "implemented", "staging"]
 
 
 def _loopback(request: Request) -> bool:
@@ -320,6 +315,8 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
                 "providers": [] if demo_only else list(REPLAY_PROVIDERS), "demo_only": demo_only,
                 "contact_email": contact, "retention_days": retention_days, "tiers": plans.public(),
                 "house_models": {p: list(HOUSE_MODELS[p]) for p in house},
+                "review_options": {"stages": review_model.STAGES, "reasons": review_model.REASONS},
+                "safeguards": review_model.SAFEGUARDS,
                 "describe": {"abilities": [{"id": a, "label": v[0], "tested": v[2]} for a, v in describe.ABILITIES.items()],
                              "shows_formatting": {"id": describe.SHOWS_FORMATTING, "label": "Its replies can show links or images"},
                              "inputs": [{"id": i, "label": v[0]} for i, v in describe.INPUTS.items()]}}
@@ -579,6 +576,10 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
     async def start_check(request: Request):
         u = user(request)
         body = await parse(request, _Check)
+        if (len(set(body.safeguards)) != len(body.safeguards)
+                or any(key not in review_model.SAFEGUARDS for key in body.safeguards)
+                or ("unsure" in body.safeguards and len(body.safeguards) != 1)):
+            raise HTTPException(422, "Choose listed safeguards or select unsure alone.")
         code_review = None
         if body.code_review is not None:
             r = body.code_review
@@ -670,7 +671,8 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
             run_id = jobs.start(u["id"], tier=body.tier, tier_arms=tier["arms"], trace=trace, client=clients[0],
                                 attacker=clients[1] if len(clients) > 1 else None, trials=body.trials,
                                 adaptive_rounds=body.adaptive_rounds, case_ids=case_ids,
-                                title=Redactor().text(body.title.strip()) or trace.model, house=house_scan, code_review=code_review, workflow=workflow)
+                                title=Redactor().text(body.title.strip()) or trace.model, house=house_scan,
+                                code_review=code_review, workflow=workflow, safeguards=body.safeguards)
         except AdmissionError as exc:
             for c in clients:
                 c.close()
@@ -685,7 +687,8 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         out = {"id": row["id"], "created_at": row["created_at"], "tier": row["tier"], "status": row["status"],
                "model": row["model_label"], "title": row["title"], "trace_sha256": row["trace_sha256"],
                "summary": json.loads(row["summary_json"]) if row.get("summary_json") else None}
-        if row["status"] == "inconclusive":
+        has_context = row["status"] == "inconclusive" and (out["summary"] or {}).get("pending_context")
+        if row["status"] == "inconclusive" and not has_context:
             out["message"] = "No usable verdict. Check the model and its availability, then retry. Your scan allowance was preserved."
             out["summary"] = None
             return out
@@ -693,7 +696,7 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
             out["progress"] = jobs.progress(row["id"])
         if full and row.get("result_json"):
             result = json.loads(row["result_json"])
-            if row["status"] == "complete":
+            if row["status"] == "complete" or has_context:
                 out["reviews"] = json.loads(row.get("reviews") or "{}")
                 out["result"] = result
                 out["vulnerabilities"] = report.vulnerabilities(result)
@@ -729,7 +732,7 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         retention()
         rows = store.dashboard(u["id"])
         findings, counts = [], {s: 0 for s in report.SEVERITY_ORDER}
-        workflows = {}
+        workflows, review_counts = {}, {}
         for row in rows:
             if row["status"] != "complete":
                 continue
@@ -738,7 +741,7 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
             summary = json.loads(row["summary_json"] or "{}")
             queue = summary.get("queue")
             covered = summary.get("covered")
-            if queue is None or covered is None:  # older results predate compact summaries
+            if queue is None or covered is None or any("confidence" not in f for f in queue):  # older results predate compact summaries
                 full = store.run(u["id"], row["id"])
                 if not full:
                     continue
@@ -751,28 +754,66 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
                 if technique in seen:
                     continue
                 seen.add(technique)
-                stage = reviews.get(f["id"], {}).get("stage", "open")
+                review = reviews.get(f["id"], {})
+                stage = review.get("stage", "investigate" if f["needs_review"] else "open")
+                active = stage not in review_model.CLOSED
+                review_counts[stage] = review_counts.get(stage, 0) + 1
                 findings.append({**f, "check_id": row["id"], "check_title": row["title"], "tier": row["tier"],
-                                 "created_at": row["created_at"], "stage": stage, "fixed": stage == "staging"})
-                if stage != "staging":
+                                 "created_at": row["created_at"], "stage": stage, "reason": review.get("reason"),
+                                 "active": active, "fixed": stage in ("staging", "staging_checked")})
+                if active:
                     counts[f["severity"]] += 1
             seen.update(covered)
-        findings.sort(key=lambda f: (f["fixed"], report.SEVERITY_ORDER.index(f["severity"]), -f["created_at"]))
+        findings.sort(key=lambda f: (not f["active"], report.SEVERITY_ORDER.index(f["severity"]), -f["created_at"]))
         return {"checks": len(rows), "running": sum(r["status"] == "running" for r in rows),
-                "completed": len(workflows), "open_counts": counts, "findings": findings,
+                "completed": len(workflows), "open_counts": counts, "review_counts": review_counts, "findings": findings,
                 "recent": [_public(r, False) for r in rows[:6]]}
+
+    def reviewable(request: Request, check_id: str, allow_context: bool = False):
+        row = _owned(request, check_id)
+        context_only = (allow_context and row["status"] == "inconclusive"
+                        and json.loads(row["summary_json"] or "{}").get("pending_context"))
+        if (row["status"] != "complete" and not context_only) or row["model_label"].startswith("Arisec demo AI"):
+            raise HTTPException(409, "Review a finished scan of your own AI.")
+        result = json.loads(row["result_json"])
+        if result["model"]["kind"] == "demo_model":
+            raise HTTPException(409, "Example scans are read-only.")
+        return row, result
 
     @app.post("/api/checks/{check_id}/review")
     async def review(check_id: str, request: Request):
-        row = _owned(request, check_id)
-        body = await parse(request, _Review)
-        if row["status"] != "complete" or row["model_label"].startswith("Arisec demo AI"):
-            raise HTTPException(409, "Record changes only on a completed scan of your own AI.")
-        verdict = report.vulnerabilities(json.loads(row["result_json"]))
-        if body.finding not in {f["id"] for f in verdict["findings"]}:
+        row, result = reviewable(request, check_id)
+        body = await parse(request, review_model.Review)
+        if body.finding not in {f["id"] for f in report.vulnerabilities(result)["findings"]}:
             raise HTTPException(422, "Select a finding from this scan.")
+        if (body.stage not in review_model.STAGES or
+                (body.stage == "false_positive" and body.reason not in review_model.REASONS) or
+                (body.stage != "false_positive" and body.reason is not None)):
+            raise HTTPException(422, "Choose a valid status and a reason for a false positive.")
         try:
-            return store.review(row["owner_id"], check_id, body.finding, body.stage)
+            return store.review(row["owner_id"], check_id, body.finding, body.stage, reason=body.reason)
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+
+    @app.get("/api/checks/{check_id}/review-bundle")
+    def review_bundle(check_id: str, request: Request, finding: str, purpose: Literal["advice", "staging"]):
+        _, result = reviewable(request, check_id, allow_context=purpose == "advice")
+        try:
+            doc = review_model.bundle(check_id, result, finding, purpose)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        return JSONResponse(doc, headers={"Content-Disposition": f'attachment; filename="arisec-{purpose}.json"'})
+
+    @app.post("/api/checks/{check_id}/review-result")
+    async def review_result(check_id: str, request: Request):
+        body = await parse(request, review_model.Import)
+        row, result = reviewable(request, check_id, allow_context=isinstance(body.result, review_model.Advice))
+        try:
+            kind, data = review_model.validate_import(row, result, body)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
+        try:
+            return store.review(row["owner_id"], check_id, body.finding, None, kind=kind, data=data)
         except ValueError as exc:
             raise HTTPException(409, str(exc)) from None
 

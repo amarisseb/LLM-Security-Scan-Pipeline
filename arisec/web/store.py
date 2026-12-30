@@ -403,16 +403,33 @@ class Store:
                        "VALUES (:id,:owner_id,:created_at,:tier,:status,:model_label,:trace_sha256,:title,:house,:workflow)",
                        {"house": 0, "workflow": None, **run})
 
-    def review(self, owner_id: str, run_id: str, finding: str, stage: str) -> dict:
+    def review(self, owner_id: str, run_id: str, finding: str, stage: str | None, *,
+               reason: str | None = None, kind: str | None = None, data: dict | None = None) -> dict:
         """Save the owner's attestation separately from immutable run evidence."""
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            row = db.execute("SELECT reviews FROM runs WHERE id=? AND owner_id=? AND status='complete'",
+            row = db.execute("SELECT reviews, status FROM runs WHERE id=? AND owner_id=?",
                              (run_id, owner_id)).fetchone()
-            if not row:
+            if not row or not (row["status"] == "complete" or
+                               (kind == "advice" and row["status"] == "inconclusive")):
                 raise ValueError("This scan is no longer available.")
             reviews = json.loads(row["reviews"] or "{}")
-            reviews[finding] = {"stage": stage, "at": time.time()}
+            current = reviews.setdefault(finding, {})
+            if kind and data:
+                if data["tested_at"] <= current.get(kind, {}).get("tested_at", 0):
+                    raise ValueError("This result is already recorded or an updated result is available.")
+                current[kind] = data
+                if kind == "staging":
+                    passed = data["prohibited_blocked"] and data["ordinary_passed"]
+                    stage = "staging_checked" if passed else "investigate"
+            if stage:
+                test = current.get("staging")
+                if stage == "staging" and test and not (test["prohibited_blocked"] and test["ordinary_passed"]):
+                    raise ValueError("Import a passing staging check before marking this verified.")
+                current.update(stage=stage, at=time.time())
+                current.pop("reason", None)
+                if reason:
+                    current["reason"] = reason
             db.execute("UPDATE runs SET reviews=? WHERE id=?", (json.dumps(reviews), run_id))
         return reviews[finding]
 

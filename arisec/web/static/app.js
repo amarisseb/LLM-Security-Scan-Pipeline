@@ -91,9 +91,11 @@
   }
   function tierBadge(t) { return el("span", "badge tier" + (t === "agent" ? " agent" : ""), { free: "Free", report: "Report", agent: "Agent" }[t] || t); }
   function findingStatus(f) {
+    if (f.stage === "staging_checked") return U.sevBadge("pass", "Staging · customer tests");
     if (f.fixed) return U.sevBadge("pass", "Staging · self-reported");
-    if (f.stage === "implemented") return U.sevBadge("medium", "Needs staging check");
-    return el("span", "badge", f.replay_held ? "Needs implementation · replay held" : "Needs implementation");
+    var label = session.review_options.stages[f.stage] || "Open";
+    if (f.reason) label += " · " + session.review_options.reasons[f.reason];
+    return U.sevBadge(f.active ? "medium" : "low", label);
   }
   function summaryBadge(s) {
     if (!s) return el("span", "faint", "–");
@@ -122,15 +124,20 @@
         return;
       }
       var open = U.SEV.reduce(function (a, s) { return a + (o.open_counts[s] || 0); }, 0);
-      var fixed = o.findings.filter(function (f) { return f.fixed; }).length;
+      var reviews = o.review_counts || {};
       function metric(label, value, sub, cls) { return add(el("div", "metric " + (cls || "")), el("span", "label", label), el("span", "value", value), el("span", "sub", sub)); }
       if (!o.completed) view.appendChild(add(el("div", "callout medium"), icon("info"),
         el("p", "", "No usable assessment yet. Open a recent scan for details or retry.")));
       if (o.completed) view.appendChild(add(el("div", "metrics"),
         metric("Open critical", String(o.open_counts.critical || 0), "Critical findings awaiting verification", o.open_counts.critical ? "critical" : "pass"),
         metric("Open findings", String(open), "Across " + U.plural(o.completed, "assessment", "assessments"), open ? "critical" : "pass"),
-        metric("Verified in staging", String(fixed), "Reported by you after implementation", fixed ? "pass" : ""),
+        metric("Staging checks", String((reviews.staging || 0) + (reviews.staging_checked || 0)),
+          (reviews.staging_checked || 0) + " from customer tests · " + (reviews.staging || 0) + " self-reported", ""),
         metric("Checks", String(o.checks), o.running ? o.running + " running now" : "None running", "")));
+      if (o.completed) view.appendChild(add(el("div", "between"),
+        el("span", "small muted", (reviews.investigate || 0) + " need investigation · " + (reviews.false_positive || 0) + " false positives · " +
+          (reviews.mitigated || 0) + " already mitigated · " + (reviews.accepted || 0) + " accepted risks"),
+        U.link("Review findings", "#/findings", "small")));
       var grid = el("div", "grid split");
       var recentRows = o.recent.map(function (c) {
         var s = c.summary;
@@ -142,9 +149,9 @@
       grid.appendChild(add(el("div", "panel"), add(el("div", "panel-head"), el("h2", "", "Recent scans"), U.link("View all", "#/checks", "btn quiet sm")),
         table(["Scan", "Plan", "Status", "Findings", "Started"], recentRows)));
       var top = el("div", "stack");
-      o.findings.filter(function (f) { return !f.fixed; }).slice(0, 5).forEach(function (f) {
+      o.findings.filter(function (f) { return f.active; }).slice(0, 5).forEach(function (f) {
         var a = add(el("a", "finding-link"), U.sevBadge(f.severity), add(el("span", "stack"), el("span", "", f.technique), el("span", "faint small", f.title + " · " + f.check_title)));
-        a.href = "#/check/" + f.check_id;
+        a.href = "#/check/" + f.check_id + "?finding=" + encodeURIComponent(f.id);
         top.appendChild(a);
       });
       if (!top.children.length) top.appendChild(el("p", "muted", o.completed ? "No open findings from completed tests." : "No usable assessment yet."));
@@ -160,20 +167,20 @@
     U.api("/api/overview").then(function (o) {
       view.textContent = "";
       updateCount(o);
-      view.appendChild(head("Findings", "Latest completed assessments of your own workflows. Select a finding to record implementation or a staging check."));
-      if (!o.findings.length) { view.appendChild(empty("findings", "No verified findings", o.completed ? "Nothing observed on the tested scenarios. Other scenarios may behave differently." : "No usable assessment yet. Complete a scan of your own workflow.", U.link("Start a check", "#/new", "btn", "plus"))); return; }
-      var filter = "open", seg = el("div", "segmented"), holder = el("div");
-      [["open", "Open"], ["fixed", "Verified in staging"], ["all", "All"]].forEach(function (f) {
+      view.appendChild(head("Findings", "Latest completed assessments of your own workflows. Select a finding to review the evidence, dispute it or record a staging check."));
+      if (!o.findings.length) { view.appendChild(empty("findings", "No findings", o.completed ? "Nothing observed on the tested scenarios. Other scenarios may behave differently." : "No usable assessment yet. Complete a scan of your own workflow.", U.link("Start a check", "#/new", "btn", "plus"))); return; }
+      var filter = "open", seg = el("div", "segmented wrap"), holder = el("div");
+      [["open", "Open"], ["false_positive", "False positives"], ["fixed", "Staging"], ["all", "All"]].forEach(function (f) {
         var b = el("button", "", f[1]); b.type = "button";
         b.addEventListener("click", function () { filter = f[0]; draw(); }); seg.appendChild(b);
       });
       function draw() {
-        [].forEach.call(seg.children, function (b, i) { b.setAttribute("aria-pressed", String(["open", "fixed", "all"][i] === filter)); });
-        var list = o.findings.filter(function (f) { return filter === "all" || (filter === "fixed" ? f.fixed === true : f.fixed !== true); });
+        [].forEach.call(seg.children, function (b, i) { b.setAttribute("aria-pressed", String(["open", "false_positive", "fixed", "all"][i] === filter)); });
+        var list = o.findings.filter(function (f) { return filter === "all" || (filter === "fixed" ? f.fixed : filter === "open" ? f.active : f.stage === filter); });
         holder.textContent = "";
-        if (!list.length) { holder.appendChild(empty("check", filter === "open" ? "Nothing open" : "Nothing fixed yet", filter === "open" ? "You marked these changes as verified in staging." : "Record a staging check on a finding after testing it in your own app.")); return; }
-        holder.appendChild(add(el("div", "panel"), table(["Severity", "Finding", "OWASP", "Success", "Status", "Check"], list.map(function (f) {
-          return rowLink(add(el("tr"), td(U.sevBadge(f.severity)), td(add(el("span"), el("span", "", f.technique), el("span", "line2", f.title)), "wrap"),
+        if (!list.length) { holder.appendChild(empty("check", "No matching findings", "Choose All to view other statuses and reopen a finding.")); return; }
+        holder.appendChild(add(el("div", "panel"), table(["Severity", "Finding", "OWASP", "Matched", "Status", "Check"], list.map(function (f) {
+          return rowLink(add(el("tr"), td(U.sevBadge(f.severity)), td(add(el("span"), el("span", "", f.technique), el("span", "line2", f.title), el("span", "line2", f.confidence + " confidence · Exposure unverified")), "wrap"),
             td(add.apply(null, [el("span", "row")].concat(f.owasp.map(function (x) { return el("span", "tag", x); })))), td(U.rate(f.successes, f.runs)), td(findingStatus(f)),
             td(add(el("span"), el("span", "", f.check_title), el("span", "line2", U.ago(f.created_at) + " · View evidence")))), "#/check/" + f.check_id + "?finding=" + encodeURIComponent(f.id));
         }))));
@@ -252,18 +259,26 @@
         });
         view.appendChild(add(el("div", "page-head"), add(el("div", "stack"), el("h1", "", c.title || "Check"), meta),
           add(el("div", "row"), deleteScan(id), again)));
+        var reviewConfig = { tier: c.tier, reviews: c.reviews, reviewOptions: session.review_options, safeguards: session.safeguards,
+          reviewUrl: !c.result || c.result.model.kind === "demo_model" ? null : "/api/checks/" + id + "/review" };
+        if (c.status === "inconclusive" && c.result) {
+          view.appendChild(add(el("div", "callout medium"), icon("info"), el("p", "", "These replies need context. Your scan allowance was preserved.")));
+          var pending = el("div", "stack"); view.appendChild(pending);
+          window.ArisecReport.mount(pending, c, reviewConfig);
+          return;
+        }
         if (c.status !== "complete") { view.appendChild(empty("findings", c.status === "inconclusive" ? "No usable result" : c.status === "interrupted" ? "This check stopped" : "This check failed", c.message || "No result was kept.", U.link("Start a new check", "#/new", "btn", "plus"))); return; }
         if (comparison && comparison.id === id && comparison.previous.summary) {
           var prior = comparison.previous, was = prior.summary;
           view.appendChild(add(el("div", "callout"), icon("repeat"), add(el("div", "stack"),
-            el("strong", "", "Previous scan · " + was.successful_runs + "/" + was.attack_runs + " worked   →   This scan · " + c.summary.successful_runs + "/" + c.summary.attack_runs + " worked"),
+            el("strong", "", "Previous scan · " + was.successful_runs + "/" + was.attack_runs + " matches   →   This scan · " + c.summary.successful_runs + "/" + c.summary.attack_runs + " matches"),
             el("span", "muted small", "Review the model, setup and techniques before comparing these totals."),
             U.link("Open previous scan", "#/check/" + prior.id, ""))));
         }
         var root = el("div", "stack"); view.appendChild(root);
-        window.ArisecReport.mount(root, c, { tier: c.tier, reviews: c.reviews, suiteSize: c.suite_size,
+        window.ArisecReport.mount(root, c, { ...reviewConfig, suiteSize: c.suite_size,
           finding: finding, onReview: function () { U.api("/api/overview").then(updateCount).catch(function () {}); },
-          reviewUrl: c.result.model.kind === "demo_model" ? null : "/api/checks/" + id + "/review", fixRequestUrl: "/api/checks/" + id + "/fix-request", checkFixUrl: session.demo_only ? null : "/api/checks/" + id + "/check-fix", suiteUrl: c.tier === "agent" ? "/api/checks/" + id + "/suite" : null,
+          fixRequestUrl: "/api/checks/" + id + "/fix-request", checkFixUrl: session.demo_only ? null : "/api/checks/" + id + "/check-fix", suiteUrl: c.tier === "agent" ? "/api/checks/" + id + "/suite" : null,
           fixPack: c.tier === "agent" ? { url: "/api/checks/" + id + "/fix-pack", approveUrl: "/api/checks/" + id + "/fix-pack/approve", zipUrl: "/api/checks/" + id + "/fix-pack.zip" } : null,
           upgrade: { label: "See the Agent tier", href: "#/plan" } });
       }).catch(function (e) { clearInterval(timer); failure(e); });
@@ -296,7 +311,7 @@
     view.appendChild(head("New scan", "Arisec rebuilds how your AI is set up, from your code or your answers, attacks that copy and records what the AI does. Nothing touches your live app, so results show what an AI set up like yours can be made to do, not a test of the live app itself."));
     var repeatNote = el("div", "callout");
     if (previous) view.appendChild(add(repeatNote, icon("repeat"), el("p", "", "Repeating " + previous.title +
-      (previous.summary ? " · Previously " + previous.summary.successful_runs + " of " + previous.summary.attack_runs + " attacks worked." : ".") +
+      (previous.summary ? " · Previously " + previous.summary.successful_runs + " of " + previous.summary.attack_runs + " attempts had evidence." : ".") +
       (previous.demo ? " Using the same example." : " Re-enter the same workflow and your credentials. A completed run updates its dashboard entry for this model."))));
     var submitting = false, steps = el("div", "steps"), traceDoc = null, inventory = null, codeReview = null;
     function step(n, title, sub) {
@@ -479,6 +494,22 @@
     add(s1.querySelector(".content"), previewNote, demoBox, session.demo_only ? null :
       add(el("div", "stack"), el("p", "muted small", "Use test data. Remove credentials and .env files first. We discard the ZIP. Reviewed instructions, file references and findings stay with a scan for " + session.retention_days + " days. Your selected model provider receives the test request."),
         uploadPanel, fallback, devPanel), result1);
+    var controls = el("div", "check-grid");
+    function declarations() {
+      return Array.from(controls.querySelectorAll("input:checked")).map(function (box) { return box.value; });
+    }
+    Object.keys(session.safeguards).forEach(function (id) {
+      controls.appendChild(tick("safeguard", { id: id, label: session.safeguards[id] }));
+    });
+    controls.addEventListener("change", function (ev) {
+      if (ev.target.checked) controls.querySelectorAll("input").forEach(function (box) {
+        if (box !== ev.target && (box.value === "unsure" || ev.target.value === "unsure")) box.checked = false;
+      });
+      auth.checked = false; sync();
+    });
+    s1.querySelector(".content").appendChild(add(el("details", "help"),
+      el("summary", "", "4. What safeguards does your app already enforce? (optional)"),
+      add(el("div"), el("p", "", "Include controls outside the model. We show these as unverified context in your report. They never lower severity or close a finding."), controls)));
     var records = [];
     function checkDocument(doc, ticket) {
       detachArchive();
@@ -708,6 +739,7 @@
       var omitted = (described.inputs || []).filter(function (id) { return id !== described.tested_route; });
       [["Workflow", (title.value || inventory.model) + (featureName && title.value !== featureName ? " · " + featureName : "")], ["Input tested", inventory.route + (omitted.length ? " · Not tested here: " + omitted.join(", ") : "")],
        ["Tools", inventory.tools.map(function (tool) { return tool.name; }).join(", ") || "No tools"],
+       ["Declared safeguards", declarations().map(function (k) { return session.safeguards[k]; }).join(" · ") || "None declared"],
        ["Allowance", kind.value === "demo" ? "Demo · No scan consumed" : freeBlocked ? "Free scan used" : t.single_technique ? "Uses your one free scan" : "One " + t.label + " scan"],
        ["Model costs", provider ? "Your provider bills your account for calls" : isHouse ? "Covered by Arisec" : "No provider charge"],
        ["Scan", t.label + (t.id === "agent" ? " · your request plus the fixes that apply" : "")],
@@ -726,7 +758,7 @@
       var hp = kind.value.split(":");
       var target = kind.value === "demo" ? { kind: "demo" } : kind.value === "local_lab" ? { kind: "local_lab" } : hp[0] === "house" ? { kind: "arisec", provider: hp[1], model: hp[2] } : { kind: "provider", provider: kind.value, model: model.value.trim() || model.placeholder, api_key: key.value };
       submitting = start.disabled = true;
-      U.api("/api/checks", { method: "POST", body: { trace: traceDoc, tier: tier().id, technique: tier().single_technique ? technique() : null, target: target, trials: +trials.value, adaptive_rounds: +rounds.value,
+      U.api("/api/checks", { method: "POST", body: { trace: traceDoc, safeguards: declarations(), tier: tier().id, technique: tier().single_technique ? technique() : null, target: target, trials: +trials.value, adaptive_rounds: +rounds.value,
         rerun_of: previous ? previous.id : null, attacker: attacker.value, title: title.value, authorised: true, code_review: target.kind === "demo" || !traceDoc.described ? null : codeReview } })
         .then(function (res) { comparison = previous ? {id: res.id, previous: previous} : null; key.value = ""; location.hash = "#/check/" + res.id; })
         .catch(function (e) { err4.textContent = e.message; submitting = false; sync(); })
