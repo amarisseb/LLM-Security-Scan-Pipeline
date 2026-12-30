@@ -48,7 +48,7 @@ from .store import CredentialError, Store
 
 HERE = Path(__file__).resolve().parent
 PAGES = {"/": "index.html", "/example": "example.html", "/app": "app.html", "/plans": "plans.html",
-         "/signin": "signin.html"}
+         "/signin": "signin.html", "/trust": "trust.html"}
 EXAMPLE_RESULT = HERE / "example" / "assessment.json"
 EXAMPLE_TRACE = HERE / "example" / "trace.json"
 DAY = 24 * 3600
@@ -779,6 +779,21 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         if result["model"]["kind"] == "demo_model":
             raise HTTPException(409, "Example scans are read-only.")
         return row, result
+
+    @app.post("/api/checks/{check_id}/feedback")
+    async def feedback(check_id: str, request: Request):
+        """A relevance answer never changes the evidence, review status or open counts."""
+        row, result = reviewable(request, check_id)
+        body = await parse(request, review_model.Feedback)
+        if body.finding not in {f["id"] for f in report.vulnerabilities(result)["findings"]}:
+            raise HTTPException(422, "Select a finding from this scan.")
+        if body.reason is not None and (body.answer != "no" or body.reason not in review_model.REASONS):
+            raise HTTPException(422, "Choose a listed reason for a No answer or leave it blank.")
+        try:
+            return store.review(row["owner_id"], check_id, body.finding, None, kind="feedback",
+                                data=body.model_dump(exclude={"finding"}, exclude_none=True))
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
 
     @app.post("/api/checks/{check_id}/review")
     async def review(check_id: str, request: Request):

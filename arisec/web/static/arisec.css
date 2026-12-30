@@ -560,3 +560,43 @@ textarea.input.fix-request { font-family: inherit; font-size: 13px; line-height:
   .input, select.input, .step, .help, .btn { max-width: 100%; }
   .btn { white-space: normal; }
 }
+
+/* Results keep technical detail behind explicit controls. */
+.result-section, .panel.result-items, .panel > .result-items { overflow: clip; border-radius: var(--radius-l); }
+.queue-group > summary .row { margin-top: 6px; gap: 8px; }
+.result-heading { display: flex; align-items: flex-start; gap: 10px; padding: 16px 18px; }
+.result-heading h2 { font-size: 16px; margin-bottom: 3px; }
+.result-heading > svg { flex: none; margin-top: 3px; }
+.result-section.critical .result-heading { background: var(--critical-bg); }
+.result-section.medium .result-heading { background: var(--medium-bg); }
+.result-section.pass .result-heading { background: var(--pass-bg); }
+.result-section.critical .result-heading > svg { color: var(--critical); }
+.result-section.medium .result-heading > svg { color: var(--medium); }
+.result-section.pass .result-heading > svg { color: var(--pass); }
+.result-items > * + *, .result-items .result-items, .result-heading + .result-items { border-top: 1px solid var(--border); }
+.result-items > .help { border: 0; border-radius: 0; }
+.result-items > .help + .help { border-top: 1px solid var(--border); }
+.result-link, .result-group > summary, .result-items > .help > summary { width: 100%; padding: 14px 18px; font: inherit; font-weight: 500; text-align: left; color: var(--text); background: var(--panel); cursor: pointer; overflow-wrap: anywhere; }
+.result-link { display: flex; align-items: center; gap: 10px; border: 0; text-decoration: none; }
+.result-link + .result-link { border-top: 1px solid var(--border); }
+.result-link > span:first-child { flex: 1; min-width: 0; gap: 3px; }
+.result-link > svg { color: var(--text-3); flex: none; }
+.result-link:hover, .result-group > summary:hover, .result-items > .help > summary:hover { background: var(--subtle); }
+.result-link:focus-visible, .result-items summary:focus-visible { outline-offset: -3px; }
+.result-group > summary > .small { margin-left: 4px; font-weight: 400; }
+.result-group .result-link { padding-left: 38px; color: var(--text-2); }
+.result-link .badge { white-space: normal; height: auto; min-height: 22px; }
+.review-label:empty { display: none; }
+.drawer .help .drawer-section { padding-block: 4px; }
+.drawer .drawer-section h3 { font-size: 14px; color: var(--text); }
+.drawer .segmented button { min-height: 34px; }
+.drawer .segmented button[aria-pressed="true"] { background: var(--primary); color: var(--primary-text); }
+@media (max-width: 600px) {
+  .report-tabs [role="tab"] { flex: 1 1 auto; justify-content: center; white-space: normal; padding-inline: 4px; font-size: 13px; }
+  .result-link { flex-wrap: wrap; }
+  .result-link > .stack, .result-link:has(.review-label:not(:empty)) > span:first-child { flex-basis: 100%; }
+  .result-link > svg { margin-left: auto; }
+  .finding-link { flex-wrap: wrap; }
+  .drawer .segmented button { padding-inline: 9px; }
+
+}

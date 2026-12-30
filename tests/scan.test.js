@@ -25,3 +25,38 @@ test("agent defaults fit the server cap including replays and new wording", () =
   assert.equal(budget(inv, {id:"free", single_technique:true, max_trials:3}, 3, 0, session).base, 9);
   assert.equal(budget(inv, {id:"report", max_trials:5}, 3, 0, session).base, 51);
 });
+
+// Use the report renderer’s grouping rule with no DOM or network.
+const renderer = { UI: {} };
+require("node:vm").runInNewContext(fs.readFileSync(path.join(__dirname, "../arisec/web/static/report.js"), "utf8"), {window: renderer});
+const { sections } = renderer.ArisecReport;
+
+test("repeated outcomes are grouped and every test remains available", () => {
+  const results = sections({
+    findings: [
+      { title: "Delivery", confidence: "high", id: "one" },
+      { title: "Delivery", confidence: "high", id: "two" },
+      { title: "Delivery", confidence: "low", id: "three", needs_review: true },
+      { title: "Legacy", id: "older" }
+    ], not_reproduced: []
+  });
+  assert.equal(results.attention.length, 1);
+  assert.deepEqual(Array.from(results.attention[0], f => f.id), ["one", "two"]);
+  assert.equal(results.check.length, 2);
+  assert.equal(results.clear.length, 0);
+});
+
+test("partial and unrun tests never appear under no issue observed", () => {
+  const results = sections({ findings: [], not_reproduced: [
+    { runs: 3, inconclusive: 1 }, { runs: 0 }, { runs: 2, inconclusive: 0 }
+  ] });
+  assert.equal(results.incomplete.length, 2);
+  assert.equal(results.clear.length, 1);
+  assert.equal(results.clear[0].runs, 2);
+});
+
+test("dashboard groups keep separate scans and review decisions distinct", () => {
+  const a = {check_id: "one", title: "Delivery", stage: "open"};
+  const groups = renderer.ArisecReport.byOutcome([a, {...a, check_id: "two"}, {...a, stage: "accepted"}, {...a}]);
+  assert.deepEqual(Array.from(groups, group => group.length), [2, 1, 1]);
+});

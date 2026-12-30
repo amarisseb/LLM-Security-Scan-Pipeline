@@ -415,7 +415,9 @@ class Store:
                 raise ValueError("This scan is no longer available.")
             reviews = json.loads(row["reviews"] or "{}")
             current = reviews.setdefault(finding, {})
-            if kind and data:
+            if kind == "feedback" and data:
+                current["feedback"] = {**data, "at": time.time()}
+            elif kind and data:
                 if data["tested_at"] <= current.get(kind, {}).get("tested_at", 0):
                     raise ValueError("This result is already recorded or an updated result is available.")
                 current[kind] = data

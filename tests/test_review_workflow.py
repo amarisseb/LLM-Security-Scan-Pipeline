@@ -54,6 +54,42 @@ class Reviews(web.WebCase):
             self.assertEqual(sum(o["open_counts"].values()), sum(x["active"] for x in o["findings"]))
         self.assertEqual(self.client.get(self.path).json()["result"], check["result"])
 
+    def test_feedback_is_private_optional_and_independent_of_review(self):
+        check = self.scan()
+        finding = check["vulnerabilities"]["findings"][0]["id"]
+        self.post(dict(finding=finding, stage="implemented"), "/review")
+        before = self.client.get("/api/overview").json()
+        body = dict(finding=finding, answer="no")
+        for invalid in (dict(answer="maybe"), dict(finding="unknown"), dict(reason="private"),
+                        dict(answer="yes", reason="control"), dict(note="free text"), dict(stage="staging")):
+            self.post({**body, **invalid}, "/feedback", 422)
+        intruder = self.other_client()
+        self.sign_up("other@example.test", client=intruder)
+        self.assertEqual(intruder.post(self.path + "/feedback", json=body, headers=web.H).status_code, 404)
+        for answer, reason in (("yes", None), ("no", None), ("no", "control"), ("unsure", None)):
+            new = self.post(dict(body, answer=answer, reason=reason), "/feedback")
+            self.assertEqual(new["stage"], "implemented")
+            self.assertEqual(new["feedback"]["answer"], answer)
+            self.assertEqual(new["feedback"].get("reason"), reason)
+            saved = self.client.get(self.path).json()
+            self.assertEqual(saved["reviews"][finding], new)
+            self.assertEqual(saved["result"], check["result"])
+            self.assertEqual(saved["vulnerabilities"], check["vulnerabilities"])
+        self.assertEqual(self.client.get("/api/overview").json(), before)
+        updated = self.post(dict(finding=finding, stage="false_positive", reason="tool"), "/review")
+        self.assertEqual(updated["feedback"]["answer"], "unsure")
+        self.post(dict(body, reason="control"), "/feedback")
+        latest = self.client.get(self.path).json()["reviews"][finding]
+        self.assertEqual((latest["stage"], latest["reason"]), ("false_positive", "tool"))
+
+    def test_trust_page_explains_current_evidence(self):
+        page = self.client.get("/trust")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("no independent estimate", page.text)
+        self.assertIn("576 examples", page.text)
+        self.assertIn('href="/trust"', self.client.get("/").text)
+        self.assertIn("optional feedback", self.client.get("/privacy").text)
+
     def test_staging_reference_binding_and_reopen(self):
         check = self.scan()
         f = check["vulnerabilities"]["findings"][0]
@@ -116,5 +152,6 @@ class Reviews(web.WebCase):
     def test_demo_read_only(self):
         check = self.scan(target={"kind": "demo"})
         f = check["vulnerabilities"]["findings"][0]
+        self.post(dict(finding=f["id"], answer="yes"), "/feedback", 409)
         r = self.client.get(self.path + "/review-bundle", params={"finding": f["id"], "purpose": "staging"})
         self.assertEqual(r.status_code, 409)

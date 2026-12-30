@@ -35,7 +35,7 @@ SITE_HEADER = """<header class="site-header"><div class="container">
 </div></header>"""
 
 SITE_FOOTER = """<footer class="site-footer"><div class="container between">
-  <span>© Arisec · Security testing for the AI in your product · <a href="/security">Security</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></span>
+  <span>© Arisec · Security testing for the AI in your product · <a href="/trust">How we validate results</a> · <a href="/security">Security</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></span>
   <span>Scans use fake customer data and a test mail address. Results describe the AI and request tested, not a guarantee.</span>
 </div></footer>"""
 
@@ -172,7 +172,7 @@ INDEX = SITE_HEADER + """
       <details><summary>What is prompt injection, in plain terms?</summary><p>It's when someone hides instructions inside text your AI reads, such as a message, a document or a web page, and the AI follows them instead of yours. Because AI can now take actions, that can mean sending data out, changing records or contacting people.</p></details>
       <details><summary>Is trying an attack once enough?</summary><p>Results can vary. Free tries one technique three times. Report and Agent offer 1–5 attempts per applicable technique within the run limit. No scan guarantees safety.</p></details>
       <details><summary>Do I need to give you access to my app or my data?</summary><p>No. You upload your code or answer three questions about your AI. Arisec rebuilds how your AI is set up and attacks that copy. We never connect to your live app, database or customers, and every test uses a fake customer record.</p></details>
-      <details><summary>How do you handle false positives?</summary><p>We separate mock tool receipts from text signals. A clear refusal quoting a public test phrase does not count as a finding. Mixed evidence needs review. You can dispute a finding, see what was recorded and add results from your own staging tests. A replay alone cannot establish live exposure. Our automated checks use synthetic cases. We have no independently measured accuracy rate yet.</p></details>
+      <details><summary>How do you handle false positives?</summary><p>We separate mock tool receipts from text signals. A clear refusal quoting a public test phrase does not count as a finding. Mixed evidence needs review. You can dispute a finding, see what was recorded and add results from your own staging tests. A replay alone cannot establish live exposure. Our automated checks use synthetic cases. We have no independently measured accuracy rate yet. <a href="/trust">How we validate results</a></p></details>
       <details><summary>Does the free scan test my live app?</summary><p>No. It tests a copy of your AI's setup: its instructions, what it can do and where outside text reaches it. That shows whether an AI set up like yours can be attacked, and what's missing in your code to stop it. It isn't a measurement of your live app, which may have protections we couldn't see or problems we didn't test. Choose a supported model and review any differences from your actual setup.</p></details>
       <details><summary>Could a scan send real emails or change real data?</summary><p>No. Your AI's actions go to Arisec's pretend tools, not yours. Emails go to a reserved test address that cannot receive mail, and every action is recorded as evidence instead of being carried out.</p></details>
       <details><summary>Does the Agent change my code?</summary><p>No. It explains the fix in plain English and writes a request for whoever builds your app. Developers can also check, approve and download the code. Nothing in your app changes until one of you makes the change.</p></details>
@@ -255,7 +255,7 @@ PRIVACY = SITE_HEADER + """
     <ul>
       <li><strong>Your account:</strong> your email address and your password. We never store the password itself, only a one-way scrypt hash of it.</li>
       <li><strong>Your sign-in session:</strong> a random session code, stored only as a hash, which expires after 7 days or when you sign out.</li>
-      <li><strong>Your scans:</strong> the name you give each scan, the request you upload or the answers you give about your AI (its instructions, what it can do and where outside text reaches it), the results, report, declared safeguards, review status, dispute category and any local opinion or staging outcomes you import with their timestamps, and, on the Agent plan, a record of who approved which fix and when. Before anything is stored, Arisec looks for API keys, passwords, email addresses and card numbers in the request and removes the ones it recognises, and replaces customer records with a fake one. It can't recognise every secret, so take them out yourself first.</li>
+      <li><strong>Your scans:</strong> the name you give each scan, the request you upload or the answers you give about your AI (its instructions, what it can do and where outside text reaches it), the results, report, declared safeguards, review status, dispute category, optional feedback and its reason, and any local opinion or staging outcomes you import with their timestamps, and, on the Agent plan, a record of who approved which fix and when. Before anything is stored, Arisec looks for API keys, passwords, email addresses and card numbers in the request and removes the ones it recognises, and replaces customer records with a fake one. It can't recognise every secret, so take them out yourself first.</li>
       <li><strong>Your code, if you upload it:</strong> read once in memory to find where your app uses AI, or to check whether a fix is in it, then discarded. It is never saved, run or shown to anyone else. We keep only what you choose to scan: the answers it pre-fills (after you check them) and, if you start a scan, the short list of things we noticed, which names files and line numbers and shows at most the first few characters of any key we found.</li>
       <li><strong>Your AI provider key:</strong> used only while your scan runs, held in memory, and never stored, logged or shown again.</li>
       <li><strong>When you accepted our terms:</strong> the version of the terms of use you agreed to and the date.</li>
@@ -292,6 +292,27 @@ PRIVACY = SITE_HEADER + """
 
     <h2>Changes</h2>
     <p>If we change how we handle your data, we'll update this page and its date.</p>
+  </section>
+</main>
+""" + SITE_FOOTER
+
+TRUST = SITE_HEADER + """
+<main id="main" class="container">
+  <section class="section prose">
+    <div class="section-head"><h1>How we validate results</h1>
+      <p>Arisec checks a copy of your AI workflow using test data and simulated tools. Your live app may have additional safeguards.</p></div>
+    <h2>How to read a report</h2>
+    <p><strong>Needs attention</strong> means the test recorded an action or a specific piece of private test data in the output. Start here. Check what would happen in your app.</p>
+    <p><strong>Worth checking</strong> covers wording that needs context, incomplete tests and patterns noticed in code. A reply that mentions an action does not prove the action took place.</p>
+    <p><strong>No issue observed</strong> covers completed tests where we saw no sign of the behaviour we checked. A different setup or request can produce a different result.</p>
+    <h2>What we know about false alarms</h2>
+    <p>We have no independent estimate of our real-world false-positive rate yet. Our automated checks use 576 examples derived from 48 synthetic scenarios. They check how we classify known examples. They cannot tell us how often a customer will receive a false alarm.</p>
+    <p>For instance, quoting a public test phrase while refusing a request can be harmless. If a mock tool actually sent a test record, a refusal in the reply cannot undo that action.</p>
+    <h2>What an independent evaluation needs to cover</h2>
+    <p>Our plan is to have independent reviewers assess examples from consenting teams, including tests that raised no alert. We will report how often safe cases were flagged, how many alerts were incorrect, what was missed and how many cases were unclear. We will distinguish replay results from checks in the participating teams’ own test environments.</p>
+    <h2>Your feedback is optional</h2>
+    <p>You can tell us whether a finding reflects your app. Your answer stays with your scan. It does not change the evidence or close a finding. We do not use it to train models or count it as independent validation. You can change a finding’s status separately under Advanced options.</p>
+    <p><a href="/example?demo=1">Explore a sample report</a> · <a href="/privacy">How we handle data</a> · <a href="https://github.com/amarisseb/LLM-Security-Scan-Pipeline/blob/arisec/standalone/docs/evidence-review.md">Read the evaluation method</a></p>
   </section>
 </main>
 """ + SITE_FOOTER
@@ -425,6 +446,7 @@ PAGES = {
     "signin.html": ("Sign in · Arisec", SIGNIN, ["site.js"]),
     "app.html": ("Arisec", APP, ["report.js", "scan.js", "app.js"]),
     "privacy.html": ("Privacy · Arisec", PRIVACY, ["site.js"]),
+    "trust.html": ("How we validate results · Arisec", TRUST, ["site.js"]),
     "security.html": ("Security · Arisec", SECURITY, ["site.js"]),
     "terms.html": ("Terms of use · Arisec", TERMS, ["site.js"]),
 }

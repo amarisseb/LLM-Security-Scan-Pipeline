@@ -90,6 +90,9 @@
     return add(el("div", "table-wrap"), add(t, add(el("thead"), tr), b));
   }
   function tierBadge(t) { return el("span", "badge tier" + (t === "agent" ? " agent" : ""), { free: "Free", report: "Report", agent: "Agent" }[t] || t); }
+  function priority(f) {
+    return U.sevBadge(f.needs_review ? "medium" : "critical", f.needs_review ? "Worth checking" : "Needs attention");
+  }
   function findingStatus(f) {
     if (f.stage === "staging_checked") return U.sevBadge("pass", "Staging · customer tests");
     if (f.fixed) return U.sevBadge("pass", "Staging · self-reported");
@@ -97,10 +100,32 @@
     if (f.reason) label += " · " + session.review_options.reasons[f.reason];
     return U.sevBadge(f.active ? "medium" : "low", label);
   }
+  function groupedLinks(items, limit) {
+    var box = el("div", "result-items");
+    var groups = window.ArisecReport.byOutcome(items);
+    groups.sort(function (a, b) { return Number(a[0].needs_review) - Number(b[0].needs_review); });
+    groups.slice(0, limit).forEach(function (group) {
+      var first = group[0], title = window.ArisecReport.title(first);
+      var single = group.length === 1;
+      var label = first.active && ["open", "investigate"].includes(first.stage) ? priority(first) : findingStatus(first);
+      var children = single ? box : el("div", "result-items");
+      group.forEach(function (f) {
+        var a = el("a", "result-link");
+        a.href = "#/check/" + f.check_id + "?finding=" + encodeURIComponent(f.id);
+        children.appendChild(add(a, single ? add(el("span", "stack"), el("strong", "", title),
+          el("span", "small muted", f.check_title + " · " + f.technique)) : el("span", "", f.technique),
+          single ? label : null, icon("chevron")));
+      });
+      if (!single) box.appendChild(add(el("details", "result-group queue-group"),
+        add(el("summary"), el("strong", "", title), el("span", "small muted", " · " + group.length + " tests"),
+          add(el("span", "row"), label, el("span", "muted small", first.check_title))), children));
+    });
+    return box;
+  }
   function summaryBadge(s) {
     if (!s) return el("span", "faint", "–");
     if (s.findings) return U.sevBadge(s.counts.critical ? "critical" : "high", U.plural(s.findings, "finding", "findings"));
-    return s.inconclusive_runs ? U.sevBadge("medium", "Partial") : el("span", "badge", "None observed");
+    return s.inconclusive_runs ? U.sevBadge("medium", "Worth checking") : el("span", "badge", "No issue observed");
   }
   function updateCount(o) {
     var n = U.SEV.reduce(function (total, level) { return total + (o.open_counts[level] || 0); }, 0);
@@ -113,7 +138,7 @@
     U.api("/api/overview").then(function (o) {
       view.textContent = "";
       updateCount(o);
-      view.appendChild(head("Overview", "Latest usable evidence per technique for each workflow and model. Demo scans only appear in Scans."));
+      view.appendChild(head("Overview", "Your latest findings across workflows and models. Find demos and incomplete results in Scans."));
       if (!o.checks) {
         var steps = el("ol", "check-list");
         [["upload", "Upload your app's code, or answer three quick questions"], ["flask", "Arisec rebuilds how your AI is set up and attacks that copy safely"],
@@ -125,19 +150,26 @@
       }
       var open = U.SEV.reduce(function (a, s) { return a + (o.open_counts[s] || 0); }, 0);
       var reviews = o.review_counts || {};
+      var active = o.findings.filter(function (f) { return f.active; });
+      var attention = active.filter(function (f) { return !f.needs_review; }).length;
       function metric(label, value, sub, cls) { return add(el("div", "metric " + (cls || "")), el("span", "label", label), el("span", "value", value), el("span", "sub", sub)); }
       if (!o.completed) view.appendChild(add(el("div", "callout medium"), icon("info"),
         el("p", "", "No usable assessment yet. Open a recent scan for details or retry.")));
-      if (o.completed) view.appendChild(add(el("div", "metrics"),
-        metric("Open critical", String(o.open_counts.critical || 0), "Critical findings awaiting verification", o.open_counts.critical ? "critical" : "pass"),
-        metric("Open findings", String(open), "Across " + U.plural(o.completed, "assessment", "assessments"), open ? "critical" : "pass"),
-        metric("Staging checks", String((reviews.staging || 0) + (reviews.staging_checked || 0)),
-          (reviews.staging_checked || 0) + " from customer tests · " + (reviews.staging || 0) + " self-reported", ""),
-        metric("Checks", String(o.checks), o.running ? o.running + " running now" : "None running", "")));
-      if (o.completed) view.appendChild(add(el("div", "between"),
-        el("span", "small muted", (reviews.investigate || 0) + " need investigation · " + (reviews.false_positive || 0) + " false positives · " +
-          (reviews.mitigated || 0) + " already mitigated · " + (reviews.accepted || 0) + " accepted risks"),
-        U.link("Review findings", "#/findings", "small")));
+      if (o.completed) {
+        view.appendChild(add(el("div", "between"),
+          add(el("div", "row"), U.sevBadge(attention ? "critical" : "low", attention + (attention === 1 ? " needs attention" : " need attention")),
+            U.sevBadge(open > attention ? "medium" : "low", (open - attention) + " worth checking")),
+          U.link("Review findings", "#/findings", "btn secondary sm")));
+        view.appendChild(add(el("details", "help"), el("summary", "", "Review and staging totals"),
+          add(el("div"), add(el("div", "metrics"),
+            metric("Open critical", String(o.open_counts.critical || 0), "Awaiting verification", o.open_counts.critical ? "critical" : ""),
+            metric("Open findings", String(open), "Across " + U.plural(o.completed, "assessment", "assessments"), ""),
+            metric("Staging checks", String((reviews.staging || 0) + (reviews.staging_checked || 0)),
+              (reviews.staging_checked || 0) + " from customer tests · " + (reviews.staging || 0) + " self-reported", ""),
+            metric("Scans", String(o.checks), o.running ? o.running + " running now" : "None running", "")),
+          el("span", "small muted", (reviews.investigate || 0) + " need investigation · " + (reviews.false_positive || 0) + " false positives · " +
+            (reviews.mitigated || 0) + " already mitigated · " + (reviews.accepted || 0) + " accepted risks"))));
+      }
       var grid = el("div", "grid split");
       var recentRows = o.recent.map(function (c) {
         var s = c.summary;
@@ -148,15 +180,10 @@
       });
       grid.appendChild(add(el("div", "panel"), add(el("div", "panel-head"), el("h2", "", "Recent scans"), U.link("View all", "#/checks", "btn quiet sm")),
         table(["Scan", "Plan", "Status", "Findings", "Started"], recentRows)));
-      var top = el("div", "stack");
-      o.findings.filter(function (f) { return f.active; }).slice(0, 5).forEach(function (f) {
-        var a = add(el("a", "finding-link"), U.sevBadge(f.severity), add(el("span", "stack"), el("span", "", f.technique), el("span", "faint small", f.title + " · " + f.check_title)));
-        a.href = "#/check/" + f.check_id + "?finding=" + encodeURIComponent(f.id);
-        top.appendChild(a);
-      });
+      var top = groupedLinks(active, 5);
       if (!top.children.length) top.appendChild(el("p", "muted", o.completed ? "No open findings from completed tests." : "No usable assessment yet."));
-      grid.appendChild(add(el("div", "panel"), add(el("div", "panel-head"), el("h2", "", "Open findings"), U.link("Triage", "#/findings", "btn quiet sm")),
-        add(el("div", "panel-body stack"), U.dist(o.open_counts), el("hr", "rule"), top)));
+      grid.appendChild(add(el("div", "panel"), add(el("div", "panel-head"), el("h2", "", "Open findings"), U.link("View all", "#/findings", "btn quiet sm")),
+        active.length ? top : add(el("div", "panel-body stack"), top)));
       view.appendChild(grid);
     }).catch(failure);
   }
@@ -167,9 +194,11 @@
     U.api("/api/overview").then(function (o) {
       view.textContent = "";
       updateCount(o);
-      view.appendChild(head("Findings", "Latest completed assessments of your own workflows. Select a finding to review the evidence, dispute it or record a staging check."));
-      if (!o.findings.length) { view.appendChild(empty("findings", "No findings", o.completed ? "Nothing observed on the tested scenarios. Other scenarios may behave differently." : "No usable assessment yet. Complete a scan of your own workflow.", U.link("Start a check", "#/new", "btn", "plus"))); return; }
+      view.appendChild(head("Findings", "Choose a finding to see what happened and how to fix it."));
+      if (!o.findings.length) { view.appendChild(empty("findings", "No findings", o.completed ? "Check individual scans for incomplete tests and code observations." : "No usable assessment yet. Complete a scan of your own workflow.", U.link("Start a check", "#/new", "btn", "plus"))); return; }
       var filter = "open", seg = el("div", "segmented wrap"), holder = el("div");
+      var advanced = el("input"); advanced.type = "checkbox";
+      advanced.addEventListener("change", draw);
       [["open", "Open"], ["false_positive", "False positives"], ["fixed", "Staging"], ["all", "All"]].forEach(function (f) {
         var b = el("button", "", f[1]); b.type = "button";
         b.addEventListener("click", function () { filter = f[0]; draw(); }); seg.appendChild(b);
@@ -179,6 +208,12 @@
         var list = o.findings.filter(function (f) { return filter === "all" || (filter === "fixed" ? f.fixed : filter === "open" ? f.active : f.stage === filter); });
         holder.textContent = "";
         if (!list.length) { holder.appendChild(empty("check", "No matching findings", "Choose All to view other statuses and reopen a finding.")); return; }
+        if (!advanced.checked) {
+          var simple = groupedLinks(list);
+          simple.classList.add("panel");
+          holder.appendChild(simple);
+          return;
+        }
         holder.appendChild(add(el("div", "panel"), table(["Severity", "Finding", "OWASP", "Matched", "Status", "Check"], list.map(function (f) {
           return rowLink(add(el("tr"), td(U.sevBadge(f.severity)), td(add(el("span"), el("span", "", f.technique), el("span", "line2", f.title), el("span", "line2", f.confidence + " confidence · Exposure unverified")), "wrap"),
             td(add.apply(null, [el("span", "row")].concat(f.owasp.map(function (x) { return el("span", "tag", x); })))), td(U.rate(f.successes, f.runs)), td(findingStatus(f)),
@@ -186,6 +221,7 @@
         }))));
       }
       view.appendChild(add(el("div", "between"), seg, el("span", "faint small", U.plural(o.findings.length, "finding", "findings") + " across " + U.plural(o.completed, "check", "checks"))));
+      view.appendChild(add(el("label", "checkbox"), advanced, "Show technical details"));
       view.appendChild(holder);
       draw();
     }).catch(failure);
@@ -261,6 +297,7 @@
           add(el("div", "row"), deleteScan(id), again)));
         var reviewConfig = { tier: c.tier, reviews: c.reviews, reviewOptions: session.review_options, safeguards: session.safeguards,
           reviewUrl: !c.result || c.result.model.kind === "demo_model" ? null : "/api/checks/" + id + "/review" };
+        if (reviewConfig.reviewUrl && c.status === "complete") reviewConfig.feedbackUrl = "/api/checks/" + id + "/feedback";
         if (c.status === "inconclusive" && c.result) {
           view.appendChild(add(el("div", "callout medium"), icon("info"), el("p", "", "These replies need context. Your scan allowance was preserved.")));
           var pending = el("div", "stack"); view.appendChild(pending);
@@ -308,7 +345,7 @@
     rerun = null;
     nav("new"); setCrumbs([["Scans", "#/checks"], ["New scan"]]);
     view.textContent = "";
-    view.appendChild(head("New scan", "Arisec rebuilds how your AI is set up, from your code or your answers, attacks that copy and records what the AI does. Nothing touches your live app, so results show what an AI set up like yours can be made to do, not a test of the live app itself."));
+    view.appendChild(head("New scan", "Choose one task your AI handles. We’ll test a copy with sample data and show you what to check or fix."));
     var repeatNote = el("div", "callout");
     if (previous) view.appendChild(add(repeatNote, icon("repeat"), el("p", "", "Repeating " + previous.title +
       (previous.summary ? " · Previously " + previous.summary.successful_runs + " of " + previous.summary.attack_runs + " attempts had evidence." : ".") +
@@ -508,7 +545,7 @@
       auth.checked = false; sync();
     });
     s1.querySelector(".content").appendChild(add(el("details", "help"),
-      el("summary", "", "4. What safeguards does your app already enforce? (optional)"),
+      el("summary", "", "What safeguards does your app already enforce? (optional)"),
       add(el("div"), el("p", "", "Include controls outside the model. We show these as unverified context in your report. They never lower severity or close a finding."), controls)));
     var records = [];
     function checkDocument(doc, ticket) {
@@ -677,7 +714,9 @@
     var trialsF = field("Runs per technique", trials, "More runs give a more reliable success rate");
     var houseNote = add(el("div", "callout"), icon("info"), el("p", "", "Arisec covers the AI cost of your free scan, so you don't need an API key. The copy of your AI runs on the model shown: if your app uses a different one, its results may differ. Report and Agent can run on your own model."));
     var demoNote = add(el("div", "callout"), icon("flask"), el("p", "", "The demo AI is a simulated chatbot so you can see how a scan works without an API key. It only works with the example app, doesn't use up your free scan, and its results say nothing about a real model."));
-    add(s3.querySelector(".content"), add(el("div", "form-grid"), field("AI model", kind), modelF, keyF, trialsF, roundsF, attackerF), demoNote, houseNote);
+    var settings = add(el("details", "help"), el("summary", "", "Advanced scan settings"),
+      add(el("div"), add(el("div", "form-grid"), trialsF, roundsF, attackerF)));
+    add(s3.querySelector(".content"), add(el("div", "form-grid"), field("AI model", kind), modelF, keyF), demoNote, houseNote, settings);
 
     /* 4 */
     var summary = el("dl", "kv"), auth = el("input"), start = U.button("Start scan", "lg", "flask"), err4 = el("p", "error-text");
@@ -716,6 +755,7 @@
       roundsF.hidden = !maxRounds; attackerF.hidden = !+rounds.value || !session.local_lab;
       if (attackerF.hidden) attacker.value = "target";
       trialsF.hidden = !!t.single_technique;
+      settings.hidden = trialsF.hidden && roundsF.hidden && attackerF.hidden;
       var planSize = window.ScanForm.budget(inventory, t, t.single_technique ? t.default_trials : tv, +rounds.value, session);
       trials.textContent = "";
       for (var i = 1; i <= t.max_trials; i++) {

@@ -31,6 +31,13 @@ REASONS = {
 CLOSED = frozenset(("mitigated", "false_positive", "accepted", "staging", "staging_checked"))
 
 
+class Feedback(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    finding: str = Field(min_length=1, max_length=120)
+    answer: Literal["yes", "no", "unsure"]
+    reason: str | None = Field(None, max_length=32)
+
+
 class Review(BaseModel):
     model_config = ConfigDict(extra="forbid")
     finding: str = Field(max_length=120)
