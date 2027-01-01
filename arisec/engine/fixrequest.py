@@ -129,8 +129,8 @@ def build(result: dict, vulnerabilities: dict, *, title: str = "", scanned_at: s
 
     name = " ".join(title.split())[:80] or "my app"
     lines = [f"# Security fixes for {name}", "",
-             f"An Arisec security scan{(' on ' + scanned_at) if scanned_at else ''} found problems in how my app's "
-             "AI is set up (it tested a copy of the setup, not the live app). The scan used made-up customer data, so none of my real customers were affected by it. Please make the changes below. Before applying anything, show me what you plan to change "
+             f"An Arisec security scan{(' on ' + scanned_at) if scanned_at else ''} checked a copy of my AI workflow "
+             "with test data. Review this evidence against the safeguards in my app. Before applying anything, show me what you plan to change "
              "and why. If something here doesn't match how my app works, tell me instead of guessing.", ""]
 
     if findings:
@@ -155,8 +155,8 @@ def build(result: dict, vulnerabilities: dict, *, title: str = "", scanned_at: s
             lines += ["Arisec tested this combination of changes against the same attacks. It passed the basic response "
                       "check, but it didn't stop everything, so some of the problems above will still need "
                       "another answer. Make all of these changes, then tell me what you suggest for the rest.", ""] if partial else [
-                      "Arisec tested this combination of changes against the same attacks. They stopped them in replay "
-                      "and passed the basic response check. Verify expected answers in staging. Make all of them.", ""]
+                      "Arisec tested this combination of changes against the same attacks. The combination passed the replay "
+                      "and basic response checks on the copy. Verify the changes and expected answers in staging.", ""]
         n = 0
         for fid in wanted:
             if fid in SUPPORTING and not rec:
@@ -188,10 +188,10 @@ def build(result: dict, vulnerabilities: dict, *, title: str = "", scanned_at: s
     lines += ["## When you're done", "",
               "- Keep everything the AI is meant to do working, such as answering customers and using its tools for "
               "the person asking.",
-              "- Don't rely on changing the AI's instructions alone; the fixes in code are what stop the attack.",
+              "- Don't rely on changing the AI's instructions alone. Check that the application enforces its rules.",
               "- Never put API keys or passwords in the code or in this conversation.",
               "- In a test version of my app, not the live one, try the thing each change should stop and show me it being refused. "
-              "For example, ask for more than the limit allows.",
-              "- List the file and line of each check you added, so I can have Arisec confirm it's there. Say which changes, if any, "
+              "Show the recorded outcome as well as the reply, then show that an ordinary permitted request still works.",
+              "- List the file and line of each check you added, so I can review the implementation. Say which changes, if any, "
               "you couldn't make.", ""]
     return {"text": "\n".join(lines), "fixes": wanted, "findings": len(findings), "observations": len(observations)}

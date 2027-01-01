@@ -37,6 +37,9 @@ class FixRequestTextTests(unittest.TestCase):
         # A new scan attacks a copy with pretend tools, so the request asks for proof from the app itself.
         self.assertIn("test version of my app, not the live one", text)
         self.assertIn("show me it being refused", text)
+        self.assertIn("recorded outcome as well as the reply", text)
+        self.assertIn("ordinary permitted request", text)
+        self.assertNotIn("found problems in how my app", text)
         self.assertNotIn("confirm the problems are closed", text)
         self.assertIn("Don't rely on changing the AI's instructions alone", text)
 

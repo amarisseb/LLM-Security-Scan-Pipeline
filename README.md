@@ -1,6 +1,10 @@
 # Arisec
 
-Test a reconstruction of one AI workflow with synthetic records and mock tools. Inspect the evidence, hand off suggested changes and check the implementation in staging. Arisec never connects to your live app.
+**Your AI says it’s secure. Can it prove it?**
+
+Arisec tests a copy of one AI workflow with synthetic records and simulated tools. Compare [what the assistant said with what the test system recorded](https://arisec.io/example?demo=1#evidence). A reply can look routine while a tool accepts an unexpected action.
+
+Agent [compares proposed fixes](https://arisec.io/example?demo=1#agent) on the same cases and tries fresh wording after selecting a fix. Share the changes with a developer or coding assistant, then verify the implementation in your own test environment. Arisec never connects to your live app.
 
 ## Try the demo first
 
@@ -12,7 +16,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m arisec.web
 ```
 
-1. Open [Try the demo](http://127.0.0.1:8000/example?demo=1). It uses a simulated assistant and needs no account or key. Open **View evidence** on a finding and select **Agent** to compare a proposal in replay.
+1. Open [Try the demo](http://127.0.0.1:8000/example?demo=1). It uses a simulated assistant and needs no account or key. Open **View evidence** on a finding and select **Agent fixes** to compare a proposal in replay.
 2. For your own workspace, [create an account](http://127.0.0.1:8000/signin#create). With default local settings, open the confirmation message saved in `.arisec-data/outbox/`. Follow the link on the same machine. No email leaves the server. With `--data`, look under that directory instead.
 3. Open **New scan**. The Deskmate simulation leaves your allowance intact. The separate [historical report](http://127.0.0.1:8000/example) uses an older v2 library and a small model. Its results are specific to that setup.
 

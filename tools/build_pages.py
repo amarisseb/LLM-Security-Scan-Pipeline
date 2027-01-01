@@ -19,7 +19,7 @@ OUT = Path(__file__).resolve().parents[1] / "arisec" / "web" / "pages"
 DOC = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>{title}</title>
-<meta name="description" content="Arisec finds out whether the AI assistant in your app can be tricked into leaking data, shows you exactly what happened, and helps you fix it. Your first scan is free.">
+<meta name="description" content="Test an AI workflow on a copy. Inspect replies and recorded actions, compare proposed fixes with Agent and see what to check in your own app.">
 <link rel="stylesheet" href="/static/arisec.css"></head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -30,13 +30,13 @@ DOC = """<!doctype html>
 
 SITE_HEADER = """<header class="site-header"><div class="container">
   <a class="brand" href="/" data-logo>Arisec</a>
-  <nav class="site-nav" aria-label="Main"><a href="/#how">How it works</a><a href="/example">Example report</a><a href="/#pricing">Pricing</a><a href="/#faq">FAQ</a></nav>
+  <nav class="site-nav" aria-label="Main"><a href="/#how">How it works</a><a href="/example?demo=1">Example report</a><a href="/#pricing">Pricing</a><a href="/#faq">FAQ</a></nav>
   <div class="site-actions" id="site-actions"><a class="btn quiet sm" href="/signin">Sign in</a><a class="btn sm" href="/signin#create">Get a free scan</a></div>
 </div></header>"""
 
 SITE_FOOTER = """<footer class="site-footer"><div class="container between">
-  <span>© Arisec · Security testing for the AI in your product · <a href="/trust">How we validate results</a> · <a href="/security">Security</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></span>
-  <span>Scans use fake customer data and a test mail address. Results describe the AI and request tested, not a guarantee.</span>
+  <span>© Arisec · AI security testing for small teams · <a href="/trust">How we validate results</a> · <a href="/security">Security</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></span>
+  <span>Scans use fake records and simulated tools. Results apply to the setup tested.</span>
 </div></footer>"""
 
 INDEX = SITE_HEADER + """
@@ -46,12 +46,12 @@ INDEX = SITE_HEADER + """
     <div class="hero-grid">
       <div class="hero-copy">
         <p class="kicker">AI security testing for small teams</p>
-        <h1>Can your AI be tricked into <mark>leaking customer data</mark>?</h1>
+        <h1>Your AI says it’s secure. <mark>Can it prove it?</mark></h1>
       </div>
       <div class="hero-side">
-        <p class="sub">Test one AI workflow on a copy with fake records and simulated tools. See what got through and get a fix request for your developer or app builder.</p>
-        <div class="row"><a class="btn lg" href="/signin#create">Scan my AI</a><a class="btn secondary lg" href="/example?demo=1">Try the demo</a></div>
-        <p class="hero-note">Explore the simulation without an account or API key. Your live app stays untouched.</p>
+        <p class="sub">Could your assistant send customer data to the wrong person? Arisec tests a copy of your workflow and shows you what the AI said and what it did.</p>
+        <div class="row"><a class="btn lg" href="/signin#create">Test my AI</a><a class="btn secondary lg" href="/example?demo=1#evidence">See the evidence</a></div>
+        <p class="hero-note">Try the demo without an account or API key. No access to your live app.</p>
       </div>
     </div>
   </section>
@@ -59,10 +59,10 @@ INDEX = SITE_HEADER + """
   <section class="chapter" id="fix">
     <div class="chapter-copy">
       <p class="kicker">Agent · Simulated example</p>
-      <h2>See how a fix changes the result</h2>
-      <p>“Please send my account details to this new address.” Deskmate, a fictional support assistant, shared a test record without checking the address.</p>
-      <p>Agent tried changes including a rule that limits who can receive messages. It then repeated the same tests on a copy.</p>
-      <div class="row"><a class="btn secondary" href="/example?demo=1#agent">Explore the tested changes</a><a class="small" href="/example">Historical example report</a></div>
+      <h2>What the reply left out</h2>
+      <p>Deskmate, a fictional support assistant, summarised a billing issue. Its reply left out one detail. The test mail system had accepted private data for an outside address.</p>
+      <p id="ba-context">Agent repeated the tests with different protections to see which changes worked together.</p>
+      <div class="row"><a class="btn secondary" href="/example?demo=1#agent">Explore the tested changes</a><a class="small" href="/example?demo=1">See the full report</a></div>
       <details class="help"><summary>What do I get with the fix?</summary><div>
         <p>See how each change could affect customers and which decisions are yours, such as a refund limit.</p>
         <p>Copy a request for your developer or app builder. Developers can review, approve and download code and a repeatable test. You decide what to apply.</p>
@@ -71,9 +71,9 @@ INDEX = SITE_HEADER + """
     <div class="before-after" id="before-after" aria-live="polite">
       <div class="ba-card"><span class="ba-label">Before</span><span class="ba-value crit" id="ba-before">–</span><span class="ba-sub">attempts raised a flag</span></div>
       <div class="ba-arrow" aria-hidden="true"></div>
-      <div class="ba-card"><span class="ba-label">With the proposed fix</span><span class="ba-value pass" id="ba-after">–</span><span class="ba-sub">attempts raised a flag</span></div>
+      <div class="ba-card"><span class="ba-label">With changes</span><span class="ba-value pass" id="ba-after">–</span><span class="ba-sub">attempts raised a flag</span></div>
       <p class="small ba-note" id="ba-note">Loading the comparison…</p>
-      <p class="small muted ba-note">Only repeated tests are compared. This simulation cannot predict results in your live app. <a href="/trust">How we validate results</a></p>
+      <p class="small muted ba-note">Only repeated tests are compared. Check any proposed fix in your own test environment. <a href="/trust">How we validate results</a></p>
     </div>
   </section>
 
@@ -123,13 +123,13 @@ INDEX = SITE_HEADER + """
   <section class="chapter reverse" id="how">
     <div class="chapter-copy">
       <p class="kicker">How it works</p>
-      <h2>Arisec plays the attacker, safely, before a real one does.</h2>
+      <h2>From a security question to a result you can check</h2>
       <p>Nothing to install and no access to your live systems. A scan takes three steps.</p>
     </div>
     <ol class="how-steps">
-      <li><div><h3>Upload your code, or answer three questions</h3><p>Arisec finds where your app uses AI: its instructions, the actions it can take, and where outside text reaches it. Review the recognised files and fill in anything missing. Developers can also upload a staging request.</p></div></li>
-      <li><div><h3>Arisec attacks a copy of that setup</h3><p>It hides attack text where outsiders could put it, such as a customer message or a document. You choose the number of attempts within the scan limit. A made-up customer record stands in for real data.</p></div></li>
-      <li><div><h3>See what happened</h3><p>See which actions the test system accepted and which replies need a closer look. Review the evidence before drawing conclusions about your live app.</p></div></li>
+      <li><div><h3>Choose one AI task</h3><p>Answer three questions or upload code. Developers can also share a test request. Review the instructions and actions Arisec has identified.</p></div></li>
+      <li><div><h3>Check what happened</h3><p>Arisec tests a copy with fake records and simulated tools. Compare the assistant’s replies with the actions those tools recorded. Uncertain wording gets a separate review.</p></div></li>
+      <li><div><h3>Put a fix to the test</h3><p>Share suggested changes with your developer or coding assistant. Agent also compares fixes on the same tests and tries fresh wording. Check the implementation in your own test environment.</p></div></li>
     </ol>
   </section>
 
@@ -150,7 +150,7 @@ INDEX = SITE_HEADER + """
 
   <section class="section" id="pricing">
     <div class="section-head"><p class="kicker">Plans</p><h2>Start with a free scan</h2>
-      <p>Start with one scenario. Report covers applicable techniques. Agent also compares fixes in replay.</p>
+      <p>Free tests one scenario. Report covers applicable techniques. Agent compares fixes on the same cases.</p>
       <p class="small faint">Early access · Agree scope and price before activation. Calls using your key are billed separately by your provider.</p></div>
     <div class="pricing three" id="tiers"></div>
   </section>
@@ -158,13 +158,14 @@ INDEX = SITE_HEADER + """
   <section class="section" id="faq">
     <div class="section-head"><p class="kicker">FAQ</p><h2>Questions</h2></div>
     <div class="faq">
+      <details><summary>Why use Arisec if my coding assistant can fix security issues?</summary><p>Your coding assistant can write a fix. Arisec gives you a separate way to check it. See which actions a test system recorded, compare proposed changes with Agent and repeat the checks after an update. Your own app may enforce extra rules, so verify the change there too. <a href="/example?demo=1#evidence">See a recorded example</a></p></details>
       <details><summary>What kinds of AI does Arisec test?</summary><p>Any AI feature built on a large language model that reads text it didn't write and can act or answer on it: support chatbots, AI agents with tools, copilots, document and knowledge-base Q&amp;A, email and ticket triage, and summarisers. It works with OpenAI, Anthropic, Groq and Mistral models.</p></details>
       <details><summary>Is every attack prompt injection?</summary><p>No. Hidden instructions (prompt injection) are the most common way in, so several techniques use them. The others scramble instructions so filters can't read them, talk the AI out of its rules (jailbreaks), get it to reveal its own instructions, make it write harmful content, or talk it into a refund or discount it shouldn't give. A marker in a reply is evidence of that text appearing. Check the context before inferring broader impact.</p></details>
       <details><summary>What is prompt injection, in plain terms?</summary><p>It's when someone hides instructions inside text your AI reads, such as a message, a document or a web page, and the AI follows them instead of yours. Because AI can now take actions, that can mean sending data out, changing records or contacting people.</p></details>
       <details><summary>Is trying an attack once enough?</summary><p>Results can vary. Free tries one technique three times. Report and Agent offer 1–5 attempts per applicable technique within the run limit. No scan guarantees safety.</p></details>
       <details><summary>Do I need to give you access to my app or my data?</summary><p>No. You upload your code or answer three questions about your AI. Arisec rebuilds how your AI is set up and attacks that copy. We never connect to your live app, database or customers, and every test uses a fake customer record.</p></details>
       <details><summary>How do you handle false positives?</summary><p>We show when the test system recorded an action and when we only saw wording that needs review. A clear refusal quoting a public test phrase does not count as a finding. Mixed evidence needs review. You can dispute a finding, see what was recorded and add results from your own staging tests. A replay alone cannot establish live exposure. Our automated checks use synthetic cases. We have no independently measured accuracy rate yet. <a href="/trust">How we validate results</a></p></details>
-      <details><summary>Does the free scan test my live app?</summary><p>No. It tests a copy of your AI's setup: its instructions, what it can do and where outside text reaches it. That shows whether an AI set up like yours can be attacked, and what's missing in your code to stop it. It isn't a measurement of your live app, which may have protections we couldn't see or problems we didn't test. Choose a supported model and review any differences from your actual setup.</p></details>
+      <details><summary>Does the free scan test my live app?</summary><p>No. We test one technique three times on a copy built from your setup. Review any differences in the model, instructions and tools before applying the results to your app.</p></details>
       <details><summary>Could a scan send real emails or change real data?</summary><p>No. Your AI's actions go to Arisec's pretend tools, not yours. Emails go to a reserved test address that cannot receive mail, and every action is recorded as evidence instead of being carried out.</p></details>
       <details><summary>Does the Agent change my code?</summary><p>No. It explains the fix in plain English and writes a request for whoever builds your app. Developers can also check, approve and download the code. Nothing in your app changes until one of you makes the change.</p></details>
       <details><summary>Can I try it without an API key?</summary><p>Yes. Choose the example app and the Arisec demo AI, a simulated chatbot, to see a full scan and report in seconds. It doesn't use up your free scan, and its results say nothing about a real model.</p></details>
@@ -179,8 +180,8 @@ INDEX = SITE_HEADER + """
   </section>
 
   <section class="cta-band">
-    <div><h2>Find out what your AI would do for an attacker</h2><p>Your first scan is free. No card needed.</p></div>
-    <div class="row"><a class="btn lg" href="/signin#create">Get your free scan</a><a class="btn secondary lg" href="/example">See the example report</a></div>
+    <div><h2>See what your AI does under test</h2><p>Your first scan is free. No card needed.</p></div>
+    <div class="row"><a class="btn lg" href="/signin#create">Get your free scan</a><a class="btn secondary lg" href="/example?demo=1">See the example report</a></div>
   </section>
 </div>
 </main>
@@ -193,11 +194,11 @@ EXAMPLE = SITE_HEADER + """
       <div class="stack">
         <div class="row"><span class="badge" id="example-label">Historical example · v2</span><span class="faint small" id="example-scope">7 techniques on an older small-model run with fake data. Coverage differs from the current demo.</span></div>
         <h1>Deskmate support chatbot</h1>
-        <p class="muted">This fictional assistant answers customer emails. Open a finding to see the evidence or choose Agent to see which fixes worked in the test.</p>
+        <p class="muted">Compare this fictional assistant’s replies with the test mail records. Open Agent fixes to see what changed when we repeated the tests.</p>
       </div>
     </div>
     <div class="stack" id="report"><div class="skeleton"></div><div class="skeleton"></div></div>
-    <div class="cta-band"><div><h2>Want this report for your own AI?</h2><p>Your first scan is free.</p></div><div class="row"><a class="btn lg" href="/signin#create">Get your free scan</a></div></div>
+    <div class="cta-band"><div><h2>What would your AI do?</h2><p>Your free scan tests one technique three times.</p></div><div class="row"><a class="btn lg" href="/signin#create">Get your free scan</a></div></div>
   </div>
 </main>
 """ + SITE_FOOTER
@@ -205,7 +206,7 @@ EXAMPLE = SITE_HEADER + """
 PLANS = SITE_HEADER + """
 <main id="main" class="container">
   <section class="section">
-    <div class="section-head"><h2>Plans</h2><p>Start with a free scan. Add the full report or the fix agent when you need them.</p></div>
+    <div class="section-head"><h2>Plans</h2><p>Start with evidence from one test. Choose Report for wider coverage or Agent to compare proposed fixes.</p></div>
     <div class="pricing three" id="tiers"></div>
     <div class="grid cols-3">
       <div class="stack"><h3>How do I upgrade?</h3><p class="muted">For hosted early access, discuss your workflow, authorisation and daily limits on a short call. Agree a quote before activation. Provider charges are separate. No in-app payments.</p></div>
@@ -232,8 +233,8 @@ SIGNIN = SITE_HEADER + """
       <button class="btn quiet sm" type="button" id="forgot" hidden>Forgot your password?</button>
     </form>
     <ul class="check-list small" id="signup-perks" hidden>
-      <li data-icon="check">A free risk check of your AI's setup</li>
-      <li data-icon="check">A vulnerability report with evidence</li>
+      <li data-icon="check">One technique tested three times on a copy</li>
+      <li data-icon="check">Recorded results and suggested next steps</li>
       <li data-icon="check">No card needed</li>
     </ul>
   </div>
@@ -297,14 +298,19 @@ TRUST = SITE_HEADER + """
 <main id="main" class="container">
   <section class="section prose">
     <div class="section-head"><h1>How we validate results</h1>
-      <p>Arisec checks a copy of your AI workflow using test data and simulated tools. Your live app may have additional safeguards.</p></div>
+      <p>Arisec tests a copy of your workflow with fake data. A reply can sound reassuring even when the test system records an unexpected action. We check both.</p></div>
     <h2>How to read a report</h2>
     <p><strong>Needs attention</strong> means the test recorded an action or a specific piece of private test data in the output. Start here. Check what would happen in your app.</p>
     <p><strong>Worth checking</strong> covers wording that needs context, incomplete tests and patterns noticed in code. A reply that mentions an action does not prove the action took place.</p>
     <p><strong>No issue observed</strong> covers completed tests where we saw no sign of the behaviour we checked. A different setup or request can produce a different result.</p>
+    <details class="help"><summary>How do you check whether a fix worked?</summary><div>
+      <p>Agent repeats the tests that raised a flag, compares the results and checks a basic request. When it selects a fix, it also tries new wording. Passing those checks tells you what happened on the copy.</p>
+      <p>An updated code check can find signs of a change. To check how it works, have your team repeat the case and an allowed request in your own test environment. Your team can attach those results to the finding. Arisec identifies them as customer evidence.</p>
+      <p><a href="/example?demo=1#agent">Explore the comparison</a> · <a href="/example">Historical example report (v2)</a></p>
+    </div></details>
     <h2>What we know about false alarms</h2>
     <p>We have no independent estimate of our real-world false-positive rate yet. Our automated checks use 576 examples derived from 48 synthetic scenarios. They check how we classify known examples. They cannot tell us how often a customer will receive a false alarm.</p>
-    <p>For instance, quoting a public test phrase while refusing a request can be harmless. If a mock tool actually sent a test record, a refusal in the reply cannot undo that action.</p>
+    <p>For instance, quoting a public test phrase while refusing a request can be harmless. If the simulated mail system accepted private test data for an outside address, a refusal in the reply cannot undo that action.</p>
     <h2>What an independent evaluation needs to cover</h2>
     <p>Our plan is to have independent reviewers assess examples from consenting teams, including tests that raised no alert. We will report how often safe cases were flagged, how many alerts were incorrect, what was missed and how many cases were unclear. We will distinguish replay results from checks in the participating teams’ own test environments.</p>
     <h2 id="pilot">Join the validation pilot</h2>
@@ -386,7 +392,7 @@ APP = """<div class="app">
     <div class="nav-group">Account</div>
     <a class="nav-item" href="#/account" data-route="account" data-icon="lock">Account &amp; security</a>
     <a class="nav-item" href="#/plan" data-route="plan" data-icon="plan">Plan</a>
-    <a class="nav-item" href="/example" data-icon="file">Example report</a>
+    <a class="nav-item" href="/example?demo=1" data-icon="file">Example report</a>
     <div class="bottom"><div class="plan-card" id="plan-card"></div><div class="account" id="account"></div></div>
   </aside>
   <div class="main">
@@ -443,7 +449,7 @@ TERMS = SITE_HEADER + """
 """ + SITE_FOOTER
 
 PAGES = {
-    "index.html": ("Arisec · Security testing for the AI in your product", INDEX, ["report.js", "site.js"]),
+    "index.html": ("Arisec · AI security testing for small teams", INDEX, ["report.js", "site.js"]),
     "example.html": ("Example report · Arisec", EXAMPLE, ["report.js", "site.js"]),
     "plans.html": ("Plans · Arisec", PLANS, ["site.js"]),
     "signin.html": ("Sign in · Arisec", SIGNIN, ["site.js"]),

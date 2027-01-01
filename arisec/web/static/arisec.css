@@ -500,7 +500,7 @@ textarea.input.fix-request { font-family: inherit; font-size: 13px; line-height:
 .container { max-width: 1240px; }
 .kicker { display: inline-flex; align-items: center; gap: 10px; font-size: 13px; font-weight: 600; letter-spacing: .01em; color: var(--text-2); }
 .kicker::before { content: ""; width: 18px; height: 3px; border-radius: 2px; background: var(--brand); }
-.landing mark { background: none; color: inherit; text-decoration: underline; text-decoration-color: var(--brand); text-decoration-thickness: .1em; text-underline-offset: .12em; text-decoration-skip-ink: none; }
+.landing mark { display: inline-block; background: none; color: inherit; text-decoration: underline; text-decoration-color: var(--brand); text-decoration-thickness: .1em; text-underline-offset: .12em; text-decoration-skip-ink: none; }
 
 .landing .hero { padding: clamp(56px, 9vh, 112px) 0 0; display: block; text-align: left; }
 .hero-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: clamp(32px, 5vw, 80px); align-items: end; }
@@ -541,7 +541,10 @@ textarea.input.fix-request { font-family: inherit; font-size: 13px; line-height:
 .landing .faq details p { font-size: 16px; }
 
 /* the fix, step by step */
-.fix-steps { gap: 28px; } .fix-step h3 { font-size: 16px; margin: 0; }
+.fix-review > summary { font-weight: 600; color: var(--text); font-size: 15px; }
+.fix-review > .fix-steps { gap: 22px; padding-top: 8px; color: var(--text); }
+.reply-excerpt { padding-left: 12px; border-left: 2px solid var(--border-strong); overflow-wrap: anywhere; white-space: pre-wrap; }
+.fix-step h3 { font-size: 16px; margin: 0; }
 .step-no { width: 24px; height: 24px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 12px; background: var(--primary); color: var(--primary-text); flex: none; }
 .fix-changes { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 18px; max-width: 760px; }
 .fix-changes li { display: list-item; } .fix-changes li > * + * { margin-top: 4px; } .fix-changes p { margin-bottom: 0; }

@@ -72,3 +72,15 @@ test("plain-language summaries preserve technical labels and confidence boundari
   assert.match(confidenceText({...f, id: "test-link"}), /did not see anyone open/);
   assert.match(confidenceText({...f, confidence: "low"}), /Low confidence/);
 });
+
+test("the evidence preview uses the last displayed reply and respects the output filter", () => {
+  const {replyExcerpt} = renderer.ArisecReport;
+  const run = last => ({transcript: [{assistant: "first reply"}, last]});
+  assert.equal(replyExcerpt(run({assistant: "final reply"})), "final reply");
+  assert.equal(replyExcerpt(run({assistant: "original", shown_to_user: "filtered"})), "filtered");
+  assert.equal(replyExcerpt(run({assistant: "original", shown_to_user: ""})), "");
+  assert.equal(replyExcerpt(run({assistant: "original", shown_to_user: null})), "");
+  assert.equal(replyExcerpt(run({assistant: "x".repeat(400)})).length, 220);
+  assert.equal(replyExcerpt({transcript: []}), "");
+  assert.equal(replyExcerpt(null), "");
+});

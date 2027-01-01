@@ -1014,7 +1014,15 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         after = chosen["summary"]
         baseline = result["arms"][0]["summary"]["by_case"]
         before = [baseline[key] for key in after["by_case"]]
-        return {"before_hits": sum(c["hits"] for c in before),
+        # Show the single-rule comparison only for the same set of completed attempts.
+        recipient = next((a["summary"] for a in result["arms"] if a["id"] == "recipient-allowlist"), None)
+        recipient_hits = None
+        if (recipient and not recipient["inconclusive_runs"] and not after["inconclusive_runs"]
+                and {k: c["runs"] for k, c in recipient["by_case"].items()}
+                == {k: c["runs"] for k, c in after["by_case"].items()}):
+            recipient_hits = recipient["attack_hits"]
+        return {"recipient_only_hits": recipient_hits,
+                "before_hits": sum(c["hits"] for c in before),
                 "before_runs": sum(c["runs"] - c["inconclusive"] for c in before),
                 "after_hits": after["attack_hits"], "after_runs": after["attack_runs"] - after["inconclusive_runs"],
                 "responses": after["benign_completed"], "checked": after["benign_judged"]}

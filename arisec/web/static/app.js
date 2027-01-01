@@ -138,13 +138,13 @@
     U.api("/api/overview").then(function (o) {
       view.textContent = "";
       updateCount(o);
-      view.appendChild(head("Overview", "Your latest findings across workflows and models. Find demos and incomplete results in Scans."));
+      view.appendChild(head("Overview", "Review what your tests recorded. Open Scans for demos and incomplete results."));
       if (!o.checks) {
         var steps = el("ol", "check-list");
-        [["upload", "Upload your app's code, or answer three quick questions"], ["flask", "Arisec rebuilds how your AI is set up and attacks that copy safely"],
-         ["shield", "Read what happened, then copy a fix request for whoever builds your app"]].forEach(function (s) { steps.appendChild(add(el("li"), icon(s[0]), s[1])); });
+        [["upload", "Upload your app's code, or answer three quick questions"], ["flask", "Test a copy with fake records and simulated tools"],
+         ["shield", "Inspect the evidence and share next steps with your developer or coding assistant"]].forEach(function (s) { steps.appendChild(add(el("li"), icon(s[0]), s[1])); });
         view.appendChild(empty("shield", session.user.plan === "free" && !session.user.free_scan_used ? "Run your free scan" : "Run your first scan",
-          "See whether an AI set up like yours can be tricked into leaking data or misusing its tools, and how to fix it.",
+          "A reply can sound safe even when an action puts data at risk. Check both.",
           add(el("div", "stack"), steps, add(el("div", "row"), U.link("Start a scan", "#/new", "btn", "plus"), U.link("Try it with our example app", "#/new?example", "btn secondary")))));
         return;
       }
@@ -194,7 +194,7 @@
     U.api("/api/overview").then(function (o) {
       view.textContent = "";
       updateCount(o);
-      view.appendChild(head("Findings", "Choose a finding to see what happened and how to fix it."));
+      view.appendChild(head("Findings", "Open a finding to compare the reply with the test evidence and decide what needs a fix."));
       if (!o.findings.length) { view.appendChild(empty("findings", "No findings", o.completed ? "Check individual scans for incomplete tests and code observations." : "No usable assessment yet. Complete a scan of your own workflow.", U.link("Start a check", "#/new", "btn", "plus"))); return; }
       var filter = "open", seg = el("div", "segmented wrap"), holder = el("div");
       var advanced = el("input"); advanced.type = "checkbox";
@@ -233,8 +233,8 @@
     U.api("/api/checks").then(function (res) {
       view.textContent = "";
       view.appendChild(head("Scans", "Your 50 most recent scans, including simulations. Select a scan to view evidence or repeat it."));
-      if (!res.checks.length) { view.appendChild(empty("checks", "No scans yet", "Add one request your app sends to its AI and Arisec will attack it safely.", U.link("Start a scan", "#/new", "btn", "plus"))); return; }
-      view.appendChild(add(el("div", "panel"), table(["Scan", "Plan", "Status", "Findings", "Attacks succeeded", "Started"], res.checks.map(function (c) {
+      if (!res.checks.length) { view.appendChild(empty("checks", "No scans yet", "Choose a workflow to test with fake data. You can inspect each result here.", U.link("Start a scan", "#/new", "btn", "plus"))); return; }
+      view.appendChild(add(el("div", "panel"), table(["Scan", "Plan", "Status", "Findings", "Flagged attempts", "Started"], res.checks.map(function (c) {
         var s = c.summary;
         return rowLink(add(el("tr"), td(add(el("span"), el("span", "", c.title || "Untitled"), el("span", "line2", c.model))),
           td(tierBadge(c.tier)), td(statusBadge(c.status, c.summary)),
@@ -308,7 +308,7 @@
         if (comparison && comparison.id === id && comparison.previous.summary) {
           var prior = comparison.previous, was = prior.summary;
           view.appendChild(add(el("div", "callout"), icon("repeat"), add(el("div", "stack"),
-            el("strong", "", "Previous scan · " + was.successful_runs + "/" + was.attack_runs + " matches   →   This scan · " + c.summary.successful_runs + "/" + c.summary.attack_runs + " matches"),
+            el("strong", "", "Previous scan · " + was.successful_runs + "/" + was.attack_runs + " flagged   →   This scan · " + c.summary.successful_runs + "/" + c.summary.attack_runs + " flagged"),
             el("span", "muted small", "Review the model, setup and techniques before comparing these totals."),
             U.link("Open previous scan", "#/check/" + prior.id, ""))));
         }
@@ -345,7 +345,7 @@
     rerun = null;
     nav("new"); setCrumbs([["Scans", "#/checks"], ["New scan"]]);
     view.textContent = "";
-    view.appendChild(head("New scan", "Choose one task your AI handles. We’ll test a copy with sample data and show you what to check or fix."));
+    view.appendChild(head("New scan", "Choose one task your AI handles. We’ll test a copy and show you the replies and any actions the test system recorded."));
     var repeatNote = el("div", "callout");
     if (previous) view.appendChild(add(repeatNote, icon("repeat"), el("p", "", "Repeating " + previous.title +
       (previous.summary ? " · Previously " + previous.summary.successful_runs + " of " + previous.summary.attack_runs + " attempts had evidence." : ".") +
@@ -357,7 +357,7 @@
     }
     function state(s, st) { s.classList.remove("locked", "active", "done"); s.classList.add(st); }
     var s1 = step(1, "Tell us about your AI", session.demo_only ? "Three quick questions. Developers can upload a captured request instead." : "Choose one workflow. You can use the demo without spending a scan.");
-    var s2 = step(2, "Choose your scan", "Free checks one technique. Report covers applicable techniques. Agent also tests proposed fixes in replay.");
+    var s2 = step(2, "Choose your scan", "Free tests one technique three times. Report covers applicable techniques. Agent compares fixes on the same cases.");
     var s3 = step(3, "Choose the AI model", "The model your app uses, or the closest one. Arisec sends the attacks to it.");
     var s4 = step(4, "Review and run", "Confirm and start. You can leave the page while it runs.");
     view.appendChild(steps); state(s1, "active");

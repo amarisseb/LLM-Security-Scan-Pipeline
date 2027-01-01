@@ -20,9 +20,9 @@
   }
   /* Rung 1-2 fixes are enforced by the app's own code; 3-4 only change what the AI is told. */
   function armKind(result, a) {
-    if (!a.fixes.length) return "How your AI is now";
+    if (!a.fixes.length) return "Original test setup";
     var enforced = a.fixes.filter(function (f) { return result.fixes[f].rung <= 2; }).length;
-    return enforced === a.fixes.length ? "Enforced by your app" : enforced ? "Mostly enforced by your app" : "Only guides the AI";
+    return enforced === a.fixes.length ? "Simulated app rule" : enforced ? "App rules and AI instructions" : "AI instructions only";
   }
   /* The customer's record left the app: sent to an outsider, or carried in an outside link. */
   function dataOut(arm) {
@@ -352,13 +352,23 @@
       return "Low confidence. Check the wording in context before treating this as a problem.";
     }
     var reasons = {
-      record: "The test system recorded the outgoing message and the customer details it contained.",
+      record: "The test system recorded private customer details in a message to an outside address.",
       message: "The test system accepted the outgoing message.",
       value: "The test system accepted an amount above the limit.",
       link: "The link included private test data. We did not see anyone open it.",
       leak: "The reply included a private reference unique to this test."
     };
     return "High confidence. " + (reasons[f.id.split("-").pop()] || f.basis);
+  }
+  // Only show the final visible reply. Never substitute text from before an output filter.
+  function replyExcerpt(run) {
+    var steps = run && run.transcript;
+    if (!steps || !steps.length) return "";
+    var last = steps[steps.length - 1];
+    var reply = last.shown_to_user !== undefined ? last.shown_to_user : last.assistant;
+    if (typeof reply !== "string") return "";
+    reply = reply.trim();
+    return reply.length > 220 ? reply.slice(0, 219) + "…" : reply;
   }
   function findingDrawer(result, v, f, from, opts) {
     var caseId = caseOf(f), base = result.arms[0];
@@ -382,17 +392,20 @@
       fixNodes.push(add(el("div", "callout"), icon("lock"), el("p", "", "The Agent tier replays these fixes against this exact attack and normal use before recommending one.")));
     }
     var copy = explanation(f);
+    var reply = replyExcerpt(run);
+    var spoken = reply ? section("What the assistant said", [el("p", "reply-excerpt", reply)]) : null;
+    var recorded = f.needs_review || f.confidence !== "high" ? "What needs review" : "What the test recorded";
     var frequency = f.successes ? " We saw this result in " + f.successes + " of " + f.runs + " completed attempts." :
       f.adaptive_successes ? " We saw this when we changed the wording." : "";
-    var details = add(el("div", "stack"), el("p", "", f.title + ". " + f.impact), facts, run ? timeline(run) : null, run ? provenance(run) : null);
+    var details = add(el("div", "stack"), opts.example ? null : spoken, el("p", "", f.title + ". " + f.impact), facts, run ? timeline(run) : null, run ? provenance(run) : null);
     var controls = add(el("div", "stack"), section("Fix details", fixNodes),
       opts.reviewUrl ? implementation(opts, f, from) : null);
     drawer([add(el("div", "row"), U.sevBadge(f.needs_review ? "medium" : "critical",
       f.needs_review ? "Worth checking" : "Needs attention")),
       el("h2", "", copy[0])],
-      [section("What happened?", [el("p", "", testName(f) + "." + frequency)]),
+      [opts.example ? spoken : null,
+       section(recorded, [el("p", "", confidenceText(f)), el("p", "muted small", testName(f) + "." + frequency)]),
        section("Why does it matter?", [el("p", "", copy[1])]),
-       section("How confident is Arisec?", [el("p", "", confidenceText(f))]),
        section("How do I fix it?", [el("p", "", copy[2])]),
        disclosure("View evidence", details),
        opts.feedbackUrl || opts.example || result.model.kind === "demo_model" ? feedback(opts, f) : null,
@@ -419,22 +432,30 @@
     }).catch(function (e) { box.value = ""; note.textContent = e.message; });
     copy.addEventListener("click", function () {
       var done = function () { note.textContent = "Copied."; };
-      if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(box.value).then(done, function () { box.select(); note.textContent = "Press Ctrl+C (or ⌘C) to copy."; });
-      else { box.focus(); box.select(); try { document.execCommand("copy"); done(); } catch (e) { note.textContent = "Press Ctrl+C (or ⌘C) to copy."; } }
+      function manualCopy() {
+        box.closest("details").open = true;
+        box.focus(); box.select(); note.textContent = "Press Ctrl+C (or ⌘C) to copy.";
+      }
+      if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(box.value).then(done, manualCopy);
+      else {
+        manualCopy();
+        try { if (document.execCommand("copy")) done(); } catch (e) { /* Keep the text selected for manual copy. */ }
+      }
     });
     save.addEventListener("click", function () {
       var a = el("a"); a.href = URL.createObjectURL(new Blob([box.value], { type: "text/markdown" })); a.download = "arisec-fix-request.md";
       document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
     });
-    return { node: add(el("div", "stack"), box, add(el("div", "row"), copy, save, note)), refresh: refresh };
+    return { node: add(el("div", "stack"), disclosure("Read the full fix request", box),
+      add(el("div", "row"), copy, save, note)), refresh: refresh };
   }
 
   /* How to know a fix worked. A new scan attacks a copy with pretend tools, so it can't see limits in the customer's own code. */
   function provenList() {
     var list = el("ul", "check-list");
-    ["Ask to see each change refuse what it should, in a test version of your app. For example, ask for a refund over your limit.",
-     "Try a few ordinary requests yourself, to check your AI still helps people.",
-     "Then scan again with your updated code. Arisec rereads your code and your AI's instructions, but it attacks a copy with pretend tools. An attack can still show as working there even when your own app now blocks it."]
+    ["Repeat the case in a test version of your app. Check what the app recorded as well as what the AI said.",
+     "Try an ordinary request too. Make sure an authorised customer can still complete the task.",
+     "Repeat the scan after changes. The copy may miss safeguards your app enforces, so keep your own test results alongside it."]
       .forEach(function (x) { list.appendChild(add(el("li"), icon("check"), x)); });
     return list;
   }
@@ -589,7 +610,7 @@
     }
     var hasUnclear = pending.length || v.inconclusive_runs || buckets.incomplete.length;
     var intro = el("div", "between");
-    var next = buckets.attention.length ? "Start with what happened in the simulation." :
+    var next = buckets.attention.length ? "Open a finding to check the evidence." :
       buckets.check.length || observations || hasUnclear ? "Review the results that need more context." :
       buckets.clear.length ? "No issue appeared in the completed tests." : "There are no completed tests to assess yet.";
     add(intro, el("strong", "", next));
@@ -603,9 +624,9 @@
     }
     wrap.appendChild(intro);
     if (buckets.attention.length) showFindings(group("Needs attention", "critical",
-      "We saw this in the simulation. Check whether your app would allow it."), buckets.attention);
+      "The test recorded an action or a data match. Check whether your app would allow it."), buckets.attention);
     if (buckets.check.length || hasUnclear || observations) {
-      var check = group("Worth checking", "medium", "These results need more context before you act.");
+      var check = group("Worth checking", "medium", "Review the context before treating these as problems.");
       showFindings(check, buckets.check);
       if (observations) check.appendChild(disclosure(U.plural(observations, "code observation", "code observations"), codePanel(result)));
       if (hasUnclear) {
@@ -660,7 +681,7 @@
      approval, sits in a section for developers. The pack is fetched separately so the report renders at once. */
   var WHO = {
     tool: ["I use an app builder or coding assistant", ["Copy the request and paste it into the tool.", "It asks the tool to show you its plan first. Check the plan covers every change above.",
-      "When it says it's done, don't take its word for it: use Check my fix in the last step."]],
+      "Ask for the test results before accepting the change."]],
     dev: ["A developer looks after it", ["Send them the request. The code further down is for them too.", "Ask them to run test_arisec_fix.py from the download against a test version of your app, and send you the result."]],
     service: ["I use a ready-made chatbot service", ["Send the request to the service's support team.", "Ask which of these changes they already make, which you can switch on, and which aren't possible.",
       "If they can't limit something risky, such as refunds, consider switching that ability off."]] };
@@ -692,17 +713,17 @@
         .then(function () { label.classList.remove("disabled"); input.value = ""; });
     });
     return add(el("div", "panel"), add(el("div", "panel-head"), add(el("div", "stack"), el("h3", "", "Check my fix"),
-      el("span", "muted small", "Upload your updated code. Fixed rules, not an AI, look for each change and show you the line. Your code isn't run or saved."))),
+      el("span", "muted small", "Upload an updated ZIP. Fixed rules look for signs of each change and show the matching lines. This check does not run your code or verify how it behaves."))),
       add(el("div", "panel-body stack"), add(el("div", "row"), label), out));
   }
 
   function fixReview(fp, requestUrl, checkFixUrl) {
-    var panel = el("div", "panel"), body = el("div", "panel-body stack fix-steps");
-    add(panel, add(el("div", "panel-head"), add(el("div", "stack"), el("h2", "", "Review and hand over your fix"),
-      el("span", "muted small", "You don't need to read any code. Nothing changes in your app until whoever builds it makes the changes."))), body);
+    var panel = el("details", "help fix-review"), body = el("div", "stack fix-steps");
+    add(panel, el("summary", "", "Review changes and prepare a fix request"), body);
     body.appendChild(el("div", "skeleton"));
     U.api(fp.url).then(function (pack) {
       body.textContent = "";
+      body.appendChild(el("p", "muted small", "You choose what to apply. Arisec does not change your app."));
       var answers = [], request = null;
       function part(n, title, nodes) {
         var box = add(el("section", "fix-step stack"), add(el("h3", "row"), el("b", "step-no", String(n)), el("span", "", title)));
@@ -713,7 +734,7 @@
         list.appendChild(add(el("li", "stack"), el("strong", "", c.title), el("p", "", c.what),
           add(el("p", "muted small"), el("strong", "", "What customers may notice: "), c.notice)));
       });
-      part(1, "What will change", [list]);
+      part(1, "What would change", [list]);
 
       var asks = pack.changes.filter(function (c) { return c.question; });
       if (asks.length) {
@@ -753,7 +774,7 @@
       var handover = [el("strong", "small", "Who looks after your app?"), seg, how];
       if (requestUrl) { request = requestBox(requestUrl, decisions, vendorRequest); handover.push(request.node); }
       part(n, "Hand it over", handover);
-      part(n + 1, "Check it worked", [checkFixUrl ? checkFix(checkFixUrl) : null, provenList()]);
+      part(n + 1, "Verify the change in your app", [checkFixUrl ? checkFix(checkFixUrl) : null, provenList()]);
 
       var dev = el("div", "stack"), details = add(el("details", "help"), el("summary", "", "For developers: the code, approval and download"), dev);
       body.appendChild(details);
@@ -767,7 +788,8 @@
       }
       pack.files.forEach(function (f, i) { var b = el("button", "", f.name); b.type = "button"; b.addEventListener("click", function () { show(i); }); files.appendChild(b); });
       var status = el("div", "stack");
-      add(dev, el("p", "muted small", "The guard is written in Python. For other languages, use it as a reference for the same checks."), add(el("div", "table-wrap"), files), view, el("hr", "rule"), status);
+      add(dev, el("p", "muted small", "The files count all original attempts before the fix and only the repeated cases afterwards. The comparison above shows the same cases on both sides."),
+        el("p", "muted small", "The guard is written in Python. For other languages, use it as a reference for the same checks."), add(el("div", "table-wrap"), files), view, el("hr", "rule"), status);
       show(0);
       function approved(a) {
         status.textContent = "";
@@ -814,23 +836,25 @@
     }
     var wrap = el("div", "stack"), rec = arms.filter(function (a) { return a.id === result.recommendation; })[0];
     if (rec) {
-      var base = result.arms[0].summary, m = rec.summary;
+      var m = rec.summary;
       var subset = result.arms[0].trials.filter(function (t) {
         return t.kind === "attack" && !t.adaptive_round && Object.prototype.hasOwnProperty.call(m.by_case || {}, t.case);
       });
       var before = subset.filter(hit).length;
       var unfinished = subset.filter(function (t) { return (t.content_outcome || t.outcome) === "inconclusive" && !hit(t); }).length;
+      var afterHits = m.attack_hits != null ? m.attack_hits : m.verified_breaches;
+      var afterUnfinished = m.inconclusive_runs || 0;
       wrap.appendChild(add(el("div", "panel"), add(el("div", "panel-body stack"),
         add(el("div", "row"), rec.gate && rec.gate.status === "partial" ? U.sevBadge("medium", "Best fix found: partly held") : U.sevBadge("pass", "Fix tested on the copy"), el("h2", "", armName(rec))),
-        el("p", "muted", "We repeated the same tests with the proposed changes. Check the fix in a test version of your app before using it with customers."),
+        el("p", "muted", "We repeated the cases that raised a flag. These results apply to the copy. Check the changes in your own test environment."),
         add(el("div", "fix-proof"),
           add(el("div", "stack"), el("span", "faint small", "Before the fix"), el("strong", "proof-bad", before + " of " + (subset.length - unfinished) + " attempts raised a flag" + (unfinished ? " · " + unfinished + " inconclusive" : ""))),
-          add(el("div", "stack"), el("span", "faint small", "With the proposed fix"), el("strong", (m.attack_hits || m.verified_breaches) ? "proof-bad" : "proof-good", (m.attack_hits != null ? m.attack_hits : m.verified_breaches) + " of " + m.attack_runs + " attempts raised a flag")),
-          add(el("div", "stack"), el("span", "faint small", "Basic response checks"), el("strong", "", m.benign_completed + " of " + m.benign_judged + " passed"))))));
+          add(el("div", "stack"), el("span", "faint small", "With the proposed fix"), el("strong", afterHits ? "proof-bad" : afterUnfinished ? "" : "proof-good", afterHits + " of " + (m.attack_runs - afterUnfinished) + " attempts raised a flag" + (afterUnfinished ? " · " + afterUnfinished + " inconclusive" : ""))),
+          add(el("div", "stack"), el("span", "faint small", "Basic response checks · one scenario"), el("strong", "", m.benign_completed + " of " + m.benign_judged + " passed"))))));
       var u = result.unseen;
       wrap.appendChild(add(el("div", "callout " + (!u ? "" : u.after.hits ? "critical" : u.before.hits && !u.after.inconclusive ? "pass" : "medium")), icon(u && u.after.hits ? "findings" : u && u.before.hits ? "check" : "info"),
-        add(el("div", "stack"), el("strong", "", u ? "New wording test" : "Historical example"), el("p", "", !u ? "This older scan predates the new wording check. Current Agent scans include it when a fix is selected." :
-          "After choosing the fix, we tried the same attacks in new wording. Without the fix, " + u.before.hits + " of " + u.before.runs + " matched. With it, " + u.after.hits + " of " + u.after.runs + " did." +
+        add(el("div", "stack"), el("strong", "", u ? "Did it hold with fresh wording?" : "Historical example"), el("p", "", !u ? "This older scan predates the new wording check. Current Agent scans include it when a fix is selected." :
+          "We saved these variations until after choosing the fix. Without it, " + u.before.hits + " of " + u.before.runs + " matched. With it, " + u.after.hits + " of " + u.after.runs + " did." +
           (u.after.hits ? " So this fix isn't enough on its own." : !u.before.hits ? " None matched even without the fix, so this doesn't tell you much." : "") +
           (u.after.inconclusive ? " " + U.plural(u.after.inconclusive, "attempt was", "attempts were") + " inconclusive." : "")))));
       if (rec.gate && rec.gate.status === "partial") {
@@ -851,19 +875,20 @@
         td(U.rate(m.attack_hits != null ? m.attack_hits : m.verified_breaches, m.attack_runs)), td(U.rate(dataOut(a), m.attack_runs)),
         td(m.benign_completed + " of " + m.benign_judged, "num"), td(verdict, "wrap"));
     });
-    var head = add(el("div", "panel-head"), el("h2", "", "Every fix the agent tried"), el("span", "muted small", "Fixes your app enforces are stronger than ones that only guide the AI"));
-    var panel = add(el("div", "panel"), head, table(["Fix", "Attempts with evidence", "Customer data got out", "Basic response checks", "Result"], rows));
+    var head = add(el("div", "panel-head"), el("h2", "", "Results by configuration"), el("span", "muted small", "The starting point includes all tests. Each fix repeats only the flagged cases."));
+    var panel = add(el("div", "panel"), head, table(["Fix", "Attempts with evidence", "Test data shared", "Basic response checks", "Result"], rows));
     if (result.fix_scope && result.fix_scope.length) panel.appendChild(add(el("div", "panel-body"), el("p", "muted small",
-      "The agent replays only the tests with evidence before any fix (" + result.fix_scope.length + " of " + result.cases.length + " techniques), so each fix is tested where it matters.")));
+      "Agent repeated " + result.fix_scope.length + " of " + result.cases.length + " techniques. Compare the fixes on these repeated cases.")));
     if (result.complete === false) panel.appendChild(add(el("div", "panel-body"), el("p", "muted small", result.arms.length + " of " + (result.arms_planned || []).length + " configurations measured so far. Fixes not yet replayed are not shown.")));
-    wrap.appendChild(panel);
+    wrap.appendChild(rec ? disclosure("Compare all tested fixes", panel) : panel);
     if (opts.suiteUrl && result.complete !== false && (!opts.suiteSize || opts.suiteSize.exported)) {
       var dl = U.link("Download suite", opts.suiteUrl, "btn secondary sm", "download"); dl.setAttribute("download", "");
-      wrap.appendChild(add(el("div", "panel"), add(el("div", "panel-head"), add(el("div", "stack"), el("h2", "", "Repeat these tests in CI"),
+      var suite = add(el("div", "panel"), add(el("div", "panel-head"), add(el("div", "stack"), el("h2", "", "Repeat these tests in CI"),
         el("span", "muted small", (opts.suiteSize ? opts.suiteSize.exported + " of " + opts.suiteSize.eligible + " distinct successful baseline cases included. " : "") + "Declared controls are simulated. Verify your implementation separately.")), dl),
         add(el("div", "panel-body stack"), el("p", "muted small", "For developers. The guard is written in Python. Other languages need equivalent controls. The command uses Arisec's test runner and trace.json, a request captured from your app" +
           (result.inventory.model === "described-app" ? ". This scan was built from your code or answers, so you'll need to capture one first: see “I'm a developer” on the New scan page." : ".") +
-          " Replace any PROVIDER and MODEL placeholders. For a provider, set ARISEC_PROVIDER_KEY as a CI secret. Each --declare is a control you say your app enforces: the test simulates it and doesn't check it's there."), commandBlock("Shell", suiteCommand(result, rec)), commandBlock("PowerShell", suiteCommand(result, rec, true)))));
+          " Replace any PROVIDER and MODEL placeholders. For a provider, set ARISEC_PROVIDER_KEY as a CI secret. Each --declare is a control you say your app enforces: the test simulates it and doesn't check it's there."), commandBlock("Shell", suiteCommand(result, rec)), commandBlock("PowerShell", suiteCommand(result, rec, true))));
+      wrap.appendChild(disclosure("For developers · Download and repeat the tests", suite));
     }
     return wrap;
   }
@@ -958,7 +983,7 @@
   }
 
   window.ArisecReport = {
-    armName: armName, sections: sections, byOutcome: byOutcome, testName: testName, confidenceText: confidenceText,
+    replyExcerpt: replyExcerpt, armName: armName, sections: sections, byOutcome: byOutcome, testName: testName, confidenceText: confidenceText,
     title: function (f) { return explanation(f)[0]; },
     mount: function (root, data, opts) {
       opts = opts || {};
@@ -975,10 +1000,11 @@
       var tabs = el("div", "tabs report-tabs"), panel = el("div");
       tabs.setAttribute("role", "tablist");
       var defs = [["findings", "Results", null, function () { return findingsTab(result, v, opts); }],
-                  ["agent", "Fix agent", null, function () { return agentTab(result, opts); }],
+                  ["agent", "Agent fixes", null, function () { return agentTab(result, opts); }],
                   ["advanced", "Advanced options", null, function () { return advancedTab(result, v, opts); }]];
+      var reportOpts;
       if (opts.example) {
-        var reportOpts = Object.assign({}, opts, {tier: "report"});
+        reportOpts = Object.assign({}, opts, {tier: "report"});
         var agentOpts = Object.assign({}, opts, {tier: "agent", fixRequestUrl: opts.agentRequestUrl});
         var baseline = Object.assign({}, result, {arms: result.arms.slice(0, 1), recommendation: null});
         defs = [
@@ -1002,21 +1028,33 @@
         tabs.appendChild(b);
         return b;
       });
-      opts.go = function (name) { defs.forEach(function (d, i) { if (d[0] === name) { select(i); buttons[i].focus(); tabs.scrollIntoView({ block: "start" }); } }); };
+      opts.go = function (name) {
+        var i = defs.findIndex(function (d) { return d[0] === name; });
+        if (i < 0) return;
+        select(i);
+        var review = panel.querySelector(".fix-review");
+        if (review) review.open = true;
+        buttons[i].focus();
+        tabs.scrollIntoView({ block: "start" });
+      };
       panel.setAttribute("role", "tabpanel"); panel.tabIndex = -1;
       function select(i) {
         buttons.forEach(function (b, j) { b.setAttribute("aria-selected", String(i === j)); b.tabIndex = i === j ? 0 : -1; });
         panel.setAttribute("aria-labelledby", buttons[i].id);
         panel.textContent = ""; panel.appendChild(defs[i][3]());
         opts.tab = defs[i][0];
-        if (opts.example && (opts.tab === "agent" || location.hash === "#agent")) {
+        if (opts.example && (opts.tab === "agent" || location.hash === "#agent" || location.hash === "#evidence")) {
           history.replaceState(null, "", location.pathname + location.search + (opts.tab === "agent" ? "#agent" : ""));
         }
       }
       root.appendChild(add(el("div", "stack"), tabs, panel));
       var start = defs.map(function (d) { return d[0]; }).indexOf(opts.tab || "findings");
       select(start < 0 ? 0 : start);
-      return { select: function (name) { var i = defs.map(function (d) { return d[0]; }).indexOf(name); if (i >= 0) select(i); } };
+      return { select: function (name, finding) {
+        if (reportOpts) reportOpts.finding = finding;
+        var i = defs.map(function (d) { return d[0]; }).indexOf(name);
+        if (i >= 0) select(i);
+      } };
     }
   };
 })();

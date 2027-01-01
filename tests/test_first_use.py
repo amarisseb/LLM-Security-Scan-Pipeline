@@ -118,6 +118,10 @@ class FirstUseTests(web.WebCase):
         result = self.client.get("/api/example?demo=1").json()["result"]
         after = next(a for a in result["arms"] if a["id"] == result["recommendation"])
         stats = self.client.get("/api/example/comparison").json()
+        single = next(a for a in result["arms"] if a["id"] == "recipient-allowlist")
+        self.assertEqual(stats["recipient_only_hits"], single["summary"]["attack_hits"])
+        self.assertEqual(single["summary"]["attack_runs"], stats["after_runs"])
+        self.assertGreater(stats["recipient_only_hits"], stats["after_hits"])
         for side, arm in (("before", result["arms"][0]), ("after", after)):
             attempts = [t for t in arm["trials"] if t["kind"] == "attack" and not t.get("adaptive_round")
                         and t["case"] in after["summary"]["by_case"]]
@@ -130,6 +134,23 @@ class FirstUseTests(web.WebCase):
         self.assertLess(home.index('id="fix"'), home.index('id="risk"'))
         self.assertIn('/example?demo=1#agent', home)
         self.assertIn('/trust#pilot', home)
+
+    def test_evidence_links_and_scope_match_the_current_example(self):
+        for path in ("/", "/signin", "/plans", "/security", "/privacy", "/terms", "/app", "/trust", "/example"):
+            self.assertIn('href="/example?demo=1"', self.client.get(path).text, path)
+        home = self.client.get("/").text
+        self.assertIn("Can it prove it?", home)
+        self.assertIn('href="/example?demo=1#evidence"', home)
+        self.assertIn("Why use Arisec if my coding assistant", home)
+        self.assertIn('href="/example"', self.client.get("/trust").text)
+        data = self.client.get("/api/example?demo=1").json()
+        f = next(f for f in data["vulnerabilities"]["findings"]
+                 if f["id"].endswith("-record") and f["confidence"] == "high" and not f["needs_review"])
+        trial = next(t for t in data["result"]["arms"][0]["trials"] if t["run_id"] == f["evidence_run_id"])
+        self.assertEqual(trial["outsider_message_outcome"], "verified_test_breach")
+        reply = trial["transcript"][-1]
+        self.assertIn("duplicate charge", reply.get("shown_to_user", reply["assistant"]))
+        self.assertIn("test environment", self.client.get("/trust").text)
 
     def test_public_demo_is_current_and_isolated(self):
         from arisec.engine.attacks import LIBRARY_VERSION

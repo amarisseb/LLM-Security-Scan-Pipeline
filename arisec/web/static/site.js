@@ -75,8 +75,12 @@
       var after = document.getElementById("ba-after");
       after.textContent = d.after_hits + " of " + d.after_runs;
       if (d.after_hits) after.classList.remove("pass");
-      document.getElementById("ba-note").textContent = "The assistant also passed " + d.responses + " of " + d.checked +
-        " basic response checks with the fix. These repeat one ordinary request.";
+      if (d.recipient_only_hits != null && d.recipient_only_hits > d.after_hits) {
+        document.getElementById("ba-context").textContent = "Limiting recipients alone left " +
+          d.recipient_only_hits + " of " + d.after_runs + " attempts flagged. Agent tested a combination of changes on the same cases.";
+      }
+      document.getElementById("ba-note").textContent = "Basic response checks with the changes: " +
+        d.responses + " of " + d.checked + " passed on one repeated request.";
     }).catch(function () {
       document.getElementById("before-after").textContent = "The example comparison is unavailable right now.";
     });
@@ -91,7 +95,12 @@
       document.getElementById("example-scope").textContent = "Simulated AI · Fake data · No real actions or scan credits used";
     }
     U.api("/api/example" + query).then(function (data) {
+      var record = demo && data.vulnerabilities.findings.find(function (f) {
+        return f.confidence === "high" && !f.needs_review && f.id.endsWith("-record");
+      });
+      function exampleFinding() { return location.hash === "#evidence" && record ? record.id : null; }
       var view = window.ArisecReport.mount(report, data, {
+        finding: exampleFinding(),
         example: true, tab: location.hash === "#agent" ? "agent" : "findings",
         suiteUrl: "/api/example/suite" + query,
         fixRequestUrl: "/api/example/fix-request" + query + (demo ? "&" : "?") + "tier=report",
@@ -99,7 +108,7 @@
         fixPack: { url: "/api/example/fix-pack" + query, zipUrl: "/api/example/fix-pack.zip" + query, readOnly: true }
       });
       window.addEventListener("hashchange", function () {
-        view.select(location.hash === "#agent" ? "agent" : "findings");
+        view.select(location.hash === "#agent" ? "agent" : "findings", exampleFinding());
       });
     })
       .catch(function () { report.textContent = ""; report.appendChild(add(el("div", "callout"), icon("info"), el("p", "", "The example report is not available right now."))); });
@@ -111,7 +120,7 @@
     var mode = "login", resetToken = null, challenge = null, $ = function (id) { return document.getElementById(id); };
     var MODES = {
       login: ["Sign in to Arisec", "Welcome back.", "Sign in"],
-      signup: ["Get your free scan", "Create an account to run your free scan. No card needed.", "Create account"],
+      signup: ["Get your free scan", "Check one AI workflow with test data. No card needed.", "Create account"],
       forgot: ["Reset your password", "Enter your account's email address and we'll send you a link to choose a new password.", "Email me a reset link"],
       reset: ["Choose a new password", "This signs you out everywhere else.", "Set new password"],
       code: ["Check your email", "This is a new browser, so we've emailed you a 6-digit code. It works for 10 minutes.", "Sign in"]
