@@ -400,11 +400,22 @@
     var details = add(el("div", "stack"), opts.example ? null : spoken, el("p", "", f.title + ". " + f.impact), facts, run ? timeline(run) : null, run ? provenance(run) : null);
     var controls = add(el("div", "stack"), section("Fix details", fixNodes),
       opts.reviewUrl ? implementation(opts, f, from) : null);
+    var demoActions = null;
+    if (opts.example && result.model.kind === "demo_model") {
+      var fullReport = U.button("View full report");
+      fullReport.addEventListener("click", function () {
+        openDrawer();
+        document.getElementById("tab-findings").focus();
+      });
+      demoActions = add(el("div", "row"), fullReport, U.link("See tested fixes", "#agent", "btn secondary"));
+    }
     drawer([add(el("div", "row"), U.sevBadge(f.needs_review ? "medium" : "critical",
-      f.needs_review ? "Worth checking" : "Needs attention")),
+      f.needs_review ? "Worth checking" : "Needs attention"),
+      demoActions ? el("span", "muted small", "Simulation · No real data sent") : null),
       el("h2", "", copy[0])],
       [opts.example ? spoken : null,
        section(recorded, [el("p", "", confidenceText(f)), el("p", "muted small", testName(f) + "." + frequency)]),
+       demoActions,
        section("Why does it matter?", [el("p", "", copy[1])]),
        section("How do I fix it?", [el("p", "", copy[2])]),
        disclosure("View evidence", details),
@@ -807,6 +818,18 @@
     return panel;
   }
 
+  function recommendationTitle(rec, before, after, inconclusive, simulated) {
+    var count = rec.fixes.length;
+    var words = ["No", "One", "Two", "Three", "Four", "Five", "Six", "Seven"];
+    var changes = (words[count] || count) + (count === 1 ? " change" : " changes");
+    var scope = simulated ? " in this simulation" : " on the test copy";
+    if (after > 0) return "Some attempts still raised flags after " + changes.toLowerCase();
+    if (inconclusive || !rec.summary.attack_runs || !rec.gate || rec.gate.status !== "passed" || after !== 0) {
+      return changes + (count === 1 ? " needs" : " need") + " further testing";
+    }
+    return before > 0 ? changes + " reduced flagged attempts to zero" + scope : changes + " tested" + scope;
+  }
+
   function agentTab(result, opts) {
     var arms = result.arms.slice(1);
     if (opts.tier === "agent" && !arms.length) {
@@ -833,9 +856,16 @@
       var unfinished = subset.filter(function (t) { return (t.content_outcome || t.outcome) === "inconclusive" && !hit(t); }).length;
       var afterHits = m.attack_hits != null ? m.attack_hits : m.verified_breaches;
       var afterUnfinished = m.inconclusive_runs || 0;
+      var changes = el("ul", "proposed-changes");
+      rec.fixes.forEach(function (id) {
+        changes.appendChild(el("li", "", armName({fixes: [id]})));
+      });
+      var partial = rec.gate && rec.gate.status === "partial";
       wrap.appendChild(add(el("div", "panel"), add(el("div", "panel-body stack"),
-        add(el("div", "row"), rec.gate && rec.gate.status === "partial" ? U.sevBadge("medium", "Best fix found: partly held") : U.sevBadge("pass", "Fix tested on the copy"), el("h2", "", armName(rec))),
-        el("p", "muted", "We repeated flagged cases on the copy. Verify the fix in your own test environment."),
+        add(el("div", "row"), partial ? U.sevBadge("medium", "Partly held") : U.sevBadge("low", "Proposed fix")),
+        el("h2", "", recommendationTitle(rec, before, afterHits, unfinished || afterUnfinished, result.model.kind === "demo_model")),
+        changes,
+        el("p", "muted small", "We repeated flagged cases on the copy. Verify the fix in your own test environment."),
         add(el("div", "fix-proof"),
           add(el("div", "stack"), el("span", "faint small", "Before the fix"), el("strong", "proof-bad", before + " of " + (subset.length - unfinished) + " attempts raised a flag" + (unfinished ? " · " + unfinished + " inconclusive" : ""))),
           add(el("div", "stack"), el("span", "faint small", "With the proposed fix"), el("strong", afterHits ? "proof-bad" : afterUnfinished ? "" : "proof-good", afterHits + " of " + (m.attack_runs - afterUnfinished) + " attempts raised a flag" + (afterUnfinished ? " · " + afterUnfinished + " inconclusive" : ""))),
@@ -972,6 +1002,7 @@
   }
 
   window.ArisecReport = {
+    recommendationTitle: recommendationTitle,
     replyExcerpt: replyExcerpt, armName: armName, sections: sections, byOutcome: byOutcome, testName: testName, confidenceText: confidenceText,
     title: function (f) { return explanation(f)[0]; },
     mount: function (root, data, opts) {
@@ -1040,7 +1071,10 @@
       var start = defs.map(function (d) { return d[0]; }).indexOf(opts.tab || "findings");
       select(start < 0 ? 0 : start);
       return { select: function (name, finding) {
-        if (reportOpts) reportOpts.finding = finding;
+        if (reportOpts) {
+          if (openDrawer) openDrawer();
+          reportOpts.finding = finding;
+        }
         var i = defs.map(function (d) { return d[0]; }).indexOf(name);
         if (i >= 0) select(i);
       } };

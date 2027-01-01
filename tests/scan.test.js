@@ -84,3 +84,23 @@ test("the evidence preview uses the last displayed reply and respects the output
   assert.equal(replyExcerpt({transcript: []}), "");
   assert.equal(replyExcerpt(null), "");
 });
+
+test("Agent summarises the tested changes and scopes the result to the simulation or copy", () => {
+  const {recommendationTitle} = renderer.ArisecReport;
+  const rec = {fixes: ["a", "b", "c", "d"], summary: {attack_runs: 24}, gate: {status: "passed"}};
+  assert.equal(recommendationTitle(rec, 11, 0, 0, true), "Four changes reduced flagged attempts to zero in this simulation");
+  const single = {...rec, fixes: ["a"]};
+  assert.equal(recommendationTitle(single, 2, 0, 0, false), "One change reduced flagged attempts to zero on the test copy");
+  assert.doesNotMatch(recommendationTitle(single, 0, 0, 0, false), /reduced/);
+});
+
+test("Agent avoids a success headline when replays are partial, inconclusive or missing", () => {
+  const {recommendationTitle} = renderer.ArisecReport;
+  const rec = {fixes: ["a", "b"], summary: {attack_runs: 8}, gate: {status: "partial"}};
+  assert.match(recommendationTitle(rec, 4, 1, 0, true), /still raised flags after two changes/);
+  assert.match(recommendationTitle(rec, 4, 0, 0, false), /further testing/);
+  const passed = {...rec, gate: {status: "passed"}};
+  assert.match(recommendationTitle(passed, 4, 0, 1, false), /further testing/);
+  assert.match(recommendationTitle({...passed, summary: {attack_runs: 0}}, 4, 0, 0, false), /further testing/);
+  assert.match(recommendationTitle({...passed, gate: null}, 4, 0, 0, true), /further testing/);
+});

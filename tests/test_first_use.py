@@ -137,10 +137,14 @@ class FirstUseTests(web.WebCase):
 
     def test_evidence_links_and_scope_match_the_current_example(self):
         for path in ("/", "/faq", "/signin", "/plans", "/security", "/privacy", "/terms", "/app", "/trust", "/example"):
-            self.assertIn('href="/example?demo=1"', self.client.get(path).text, path)
+            link = ('href="/example?demo=1" data-icon="file">Example report</a>' if path == "/app"
+                    else 'href="/example?demo=1#evidence">Demo</a>')
+            self.assertIn(link, self.client.get(path).text, path)
         home = self.client.get("/").text
         self.assertIn("Can it prove it?", home)
-        self.assertIn('href="/example?demo=1#evidence"', home)
+        self.assertIn('href="/example?demo=1#evidence">Try the demo</a>', home)
+        self.assertIn('href="/example?demo=1#evidence">See the evidence</a>', home)
+        self.assertIn('href="/example?demo=1">Explore a sample report</a>', self.client.get("/trust").text)
         self.assertIn("Why use Arisec if my coding assistant", self.client.get("/faq").text)
         self.assertIn('href="/example"', self.client.get("/trust").text)
         data = self.client.get("/api/example?demo=1").json()

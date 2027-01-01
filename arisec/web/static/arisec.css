@@ -421,10 +421,12 @@ hr.rule { border: 0; border-top: 1px solid var(--border); margin: 4px 0; width: 
 .price-card .check-list { flex: 1; }
 .price-card .help > div { color: var(--text); }
 .auth-card form .btn.lg { align-self: stretch; }
+.proposed-changes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 18px; margin: 0; padding-left: 18px; }
+.proposed-changes li::marker { color: var(--text-2); }
 .fix-proof { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; padding-top: 6px; }
 .fix-proof strong { font-size: 15px; }
 .proof-bad { color: var(--critical); } .proof-good { color: var(--pass); }
-@media (max-width: 760px) { .fix-proof { grid-template-columns: 1fr; } }
+@media (max-width: 760px) { .proposed-changes, .fix-proof { grid-template-columns: 1fr; } }
 .review-steps { list-style: none; margin: 0; padding: 0; display: flex; gap: 8px; flex-wrap: wrap; }
 .review-steps li { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text-3); padding: 4px 12px 4px 4px; border: 1px solid var(--border); border-radius: 999px; }
 .review-steps li b { width: 20px; height: 20px; border-radius: 50%; display: inline-grid; place-items: center; font-size: 11px; background: var(--subtle); border: 1px solid var(--border); }
