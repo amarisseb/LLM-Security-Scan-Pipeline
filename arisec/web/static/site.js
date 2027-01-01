@@ -28,7 +28,8 @@
       container.appendChild(add(el("div", "panel price-card" + (t.id === "free" ? " featured" : "")),
         add(el("div", "between"), el("h2", "", t.label), t.id === "free" ? el("span", "badge pass", "Start here") : t.id === "agent" ? el("span", "badge tier agent", "Fix agent") : null,
           user && user.plan === t.id && t.id !== "free" ? U.sevBadge("pass", "Your plan") : null),
-        price, el("p", "muted", t.tagline), list, el("p", "limits", limits), cta));
+        price, el("p", "muted", t.tagline), el("p", "limits", limits),
+        add(el("details", "help"), el("summary", "", "What’s included"), add(el("div"), list)), cta));
     });
   }
 
@@ -37,6 +38,9 @@
     U.siteHeader(s);
     if (s.user) {
       var actions = document.getElementById("site-actions");
+      document.querySelectorAll(".landing a[href='/signin#create']").forEach(function (a) {
+        a.href = "/app#/new"; a.textContent = "Start a scan";
+      });
       if (actions) { actions.textContent = ""; actions.appendChild(U.link("Open workspace", "/app", "btn sm")); }
     }
     pricing(document.getElementById("tiers"), s.tiers, s.user, s.contact_email);
@@ -53,20 +57,21 @@
     });
   });
 
-  /* chapter navigation highlights the section in view */
-  var chapterLinks = [].slice.call(document.querySelectorAll(".chapters a"));
-  if (chapterLinks.length && "IntersectionObserver" in window) {
-    var byId = {};
-    chapterLinks.forEach(function (a) { byId[a.getAttribute("href").slice(1)] = a; });
-    var io = new IntersectionObserver(function (entries) {
-      entries.forEach(function (e) {
-        if (!e.isIntersecting) return;
-        chapterLinks.forEach(function (a) { a.removeAttribute("aria-current"); });
-        if (byId[e.target.id]) byId[e.target.id].setAttribute("aria-current", "true");
-      });
-    }, { rootMargin: "-45% 0px -50% 0px" });
-    Object.keys(byId).forEach(function (id) { var s = document.getElementById(id); if (s) io.observe(s); });
+  // Keep bookmarked homepage sections reachable after moving them to their own pages.
+  function followSection() {
+    if (location.pathname === "/") {
+      var to = {"#pricing": "/plans", "#faq": "/faq", "#risk": "/faq#risk",
+        "#coverage": "/faq#coverage", "#pilot": "/trust#pilot"}[location.hash];
+      if (to) location.replace(to);
+    }
+    if (location.hash === "#pilot" && location.pathname === "/trust") {
+      var pilot = document.getElementById("pilot");
+      pilot.open = true;
+      pilot.scrollIntoView({block: "start"});
+    }
   }
+  followSection();
+  window.addEventListener("hashchange", followSection);
 
   var preview = document.getElementById("ba-before");
   if (preview) {
@@ -75,12 +80,13 @@
       var after = document.getElementById("ba-after");
       after.textContent = d.after_hits + " of " + d.after_runs;
       if (d.after_hits) after.classList.remove("pass");
+      document.querySelector(".comparison-notes").hidden = false;
       if (d.recipient_only_hits != null && d.recipient_only_hits > d.after_hits) {
         document.getElementById("ba-context").textContent = "Limiting recipients alone left " +
           d.recipient_only_hits + " of " + d.after_runs + " attempts flagged. Agent tested a combination of changes on the same cases.";
       }
-      document.getElementById("ba-note").textContent = "Basic response checks with the changes: " +
-        d.responses + " of " + d.checked + " passed on one repeated request.";
+      document.getElementById("ba-note").textContent = "With the changes, " +
+        d.responses + " of " + d.checked + " basic response checks passed on one repeated request.";
     }).catch(function () {
       document.getElementById("before-after").textContent = "The example comparison is unavailable right now.";
     });
@@ -92,7 +98,7 @@
     var query = demo ? "?demo=1" : "";
     if (demo) {
       document.getElementById("example-label").textContent = "Interactive demo";
-      document.getElementById("example-scope").textContent = "Simulated AI · Fake data · No real actions or scan credits used";
+      document.getElementById("example-scope").textContent = "Simulated AI · No real actions or credits used";
     }
     U.api("/api/example" + query).then(function (data) {
       var record = demo && data.vulnerabilities.findings.find(function (f) {

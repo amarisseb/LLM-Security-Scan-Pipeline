@@ -1078,10 +1078,10 @@ class WwwTests(unittest.TestCase):
                              headers={"host": "www.arisec.example", "origin": "https://www.arisec.example", "x-arisec": "1"})
         self.assertEqual(r.status_code, 403)
 
-    def test_home_page_counts_match_the_attack_library(self):
+    def test_faq_counts_match_the_attack_library(self):
         import re
         from arisec.engine.attacks import CASES, FAMILIES
-        html = self.client.get("/").text
+        html = self.client.get("/faq").text
         words = {6: "six", 15: "fifteen"}
         self.assertIn(f"See all {words[len(FAMILIES)]} test categories", html)
         self.assertIn(f"{words[len(FAMILIES)].capitalize()} families of attack, {words[len(CASES)]} techniques", html)

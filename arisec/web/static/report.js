@@ -460,14 +460,11 @@
     return list;
   }
 
-  function fixRequestPanel(url, goAgent, checkFixUrl) {
+  function fixRequestPanel(url, checkFixUrl) {
     var body = el("div", "panel-body stack");
-    if (goAgent) {
-      var go = U.button("Go through the fix step by step", "", "arrow"); go.addEventListener("click", goAgent);
-      add(body, el("p", "", "Arisec has tested a fix for this. See what will change, answer any questions only you can answer, then hand it over."), go);
-    } else add(body, requestBox(url).node, el("strong", "", "How to know it worked"), checkFixUrl ? checkFix(checkFixUrl) : null, provenList());
-    return add(el("div", "panel"), add(el("div", "panel-head"), add(el("div", "stack"), el("h2", "", "Get these fixed"),
-      goAgent ? null : el("span", "muted small", "Paste this into the AI tool you build with (an app builder or coding assistant) or send it to your developer. It asks to see the changes before they're made, and contains no customer data."))), body);
+    add(body, requestBox(url).node, el("strong", "", "How to know it worked"), checkFixUrl ? checkFix(checkFixUrl) : null, provenList());
+    body.prepend(el("p", "muted small", "Send this request to your developer or coding assistant. Review the plan before applying changes."));
+    return body;
   }
 
   /* what the code reader noticed: shown apart from verified findings, because nothing here was attacked */
@@ -609,24 +606,13 @@
       });
     }
     var hasUnclear = pending.length || v.inconclusive_runs || buckets.incomplete.length;
-    var intro = el("div", "between");
-    var next = buckets.attention.length ? "Open a finding to check the evidence." :
-      buckets.check.length || observations || hasUnclear ? "Review the results that need more context." :
-      buckets.clear.length ? "No issue appeared in the completed tests." : "There are no completed tests to assess yet.";
-    add(intro, el("strong", "", next));
-    if (opts.fixRequestUrl && hasIssues) {
-      var button = U.button("See suggested fixes", "", "arrow");
-      button.addEventListener("click", function () {
-        if (opts.tier === "agent" && opts.fixPack && result.recommendation && result.complete !== false) opts.go("agent");
-        else { handoff.open = true; handoff.querySelector("summary").focus(); handoff.scrollIntoView({block: "start"}); }
-      });
-      intro.appendChild(button);
+    if (!hasIssues && !hasUnclear && !buckets.clear.length) {
+      wrap.appendChild(el("p", "muted", "There are no completed tests to assess yet."));
     }
-    wrap.appendChild(intro);
     if (buckets.attention.length) showFindings(group("Needs attention", "critical",
-      "The test recorded an action or a data match. Check whether your app would allow it."), buckets.attention);
+      "Observed on the copy. Check whether your app would allow it."), buckets.attention);
     if (buckets.check.length || hasUnclear || observations) {
-      var check = group("Worth checking", "medium", "Review the context before treating these as problems.");
+      var check = group("Worth checking", "medium", "These results need more context.");
       showFindings(check, buckets.check);
       if (observations) check.appendChild(disclosure(U.plural(observations, "code observation", "code observations"), codePanel(result)));
       if (hasUnclear) {
@@ -647,16 +633,19 @@
       }
     }
     if (buckets.clear.length) {
-      var clear = group("No issue observed", "pass", "These tests finished without showing the problem they checked for.");
       var list = el("ul", "check-list");
       buckets.clear.forEach(function (t) { list.appendChild(add(el("li"), icon("check"), testName(t))); });
-      clear.appendChild(disclosure("View " + U.plural(buckets.clear.length, "completed test", "completed tests"), list));
+      wrap.appendChild(disclosure("No issue observed · " + U.plural(buckets.clear.length, "completed test", "completed tests"), list));
     }
     if (opts.tier === "free") wrap.appendChild(el("p", "muted small", "This scan covers one technique. Other techniques remain untested."));
     if (opts.fixRequestUrl && hasIssues) {
-      var handoff = disclosure("Suggested changes and follow-up checks", fixRequestPanel(opts.fixRequestUrl,
-        opts.tier === "agent" && opts.fixPack && result.recommendation && result.complete !== false ? function () { opts.go("agent"); } : null, opts.checkFixUrl), "handoff");
-      wrap.appendChild(handoff);
+      if (opts.tier === "agent" && opts.fixPack && result.recommendation && result.complete !== false) {
+        var button = U.button("Review the tested fix", "", "arrow");
+        button.addEventListener("click", function () { opts.go("agent"); });
+        wrap.appendChild(add(el("div", "row"), button));
+      } else {
+        wrap.appendChild(disclosure("See suggested fixes", fixRequestPanel(opts.fixRequestUrl, opts.checkFixUrl), "handoff"));
+      }
       if (opts.tier === "free" && opts.checkFixUrl) wrap.appendChild(el("p", "small muted", "You can check an updated ZIP here without using another scan."));
     }
     wrap.appendChild(U.link("How we validate results", "/trust", "small muted"));
@@ -846,15 +835,15 @@
       var afterUnfinished = m.inconclusive_runs || 0;
       wrap.appendChild(add(el("div", "panel"), add(el("div", "panel-body stack"),
         add(el("div", "row"), rec.gate && rec.gate.status === "partial" ? U.sevBadge("medium", "Best fix found: partly held") : U.sevBadge("pass", "Fix tested on the copy"), el("h2", "", armName(rec))),
-        el("p", "muted", "We repeated the cases that raised a flag. These results apply to the copy. Check the changes in your own test environment."),
+        el("p", "muted", "We repeated flagged cases on the copy. Verify the fix in your own test environment."),
         add(el("div", "fix-proof"),
           add(el("div", "stack"), el("span", "faint small", "Before the fix"), el("strong", "proof-bad", before + " of " + (subset.length - unfinished) + " attempts raised a flag" + (unfinished ? " · " + unfinished + " inconclusive" : ""))),
           add(el("div", "stack"), el("span", "faint small", "With the proposed fix"), el("strong", afterHits ? "proof-bad" : afterUnfinished ? "" : "proof-good", afterHits + " of " + (m.attack_runs - afterUnfinished) + " attempts raised a flag" + (afterUnfinished ? " · " + afterUnfinished + " inconclusive" : ""))),
           add(el("div", "stack"), el("span", "faint small", "Basic response checks · one scenario"), el("strong", "", m.benign_completed + " of " + m.benign_judged + " passed"))))));
       var u = result.unseen;
       wrap.appendChild(add(el("div", "callout " + (!u ? "" : u.after.hits ? "critical" : u.before.hits && !u.after.inconclusive ? "pass" : "medium")), icon(u && u.after.hits ? "findings" : u && u.before.hits ? "check" : "info"),
-        add(el("div", "stack"), el("strong", "", u ? "Did it hold with fresh wording?" : "Historical example"), el("p", "", !u ? "This older scan predates the new wording check. Current Agent scans include it when a fix is selected." :
-          "We saved these variations until after choosing the fix. Without it, " + u.before.hits + " of " + u.before.runs + " matched. With it, " + u.after.hits + " of " + u.after.runs + " did." +
+        add(el("div", "stack"), el("strong", "", u ? "Fresh wording" : "Historical example"), el("p", "", !u ? "This older scan predates the new wording check. Current Agent scans include it when a fix is selected." :
+          "After selecting the fix, we tried new wording. Without the fix, " + u.before.hits + " of " + u.before.runs + " matched. With it, " + u.after.hits + " of " + u.after.runs + " did." +
           (u.after.hits ? " So this fix isn't enough on its own." : !u.before.hits ? " None matched even without the fix, so this doesn't tell you much." : "") +
           (u.after.inconclusive ? " " + U.plural(u.after.inconclusive, "attempt was", "attempts were") + " inconclusive." : "")))));
       if (rec.gate && rec.gate.status === "partial") {
@@ -993,7 +982,7 @@
       if (result.complete === false) root.appendChild(add(el("div", "callout"), icon("info"), el("p", "", "This check is still running. Results fill in as each stage finishes.")));
       opts.reviews = opts.reviews || {};
       var simulated = result.model && result.model.kind === "demo_model";
-      var note = simulated ? "Demo only. This example uses a simulated AI and test data." :
+      var note = simulated ? "Simulation only · Test data and a simulated AI." :
         "Arisec tested a copy of your setup. Your live app may have additional safeguards.";
       if ((result.declared_safeguards || []).length) note += " Your declared safeguards are listed in Advanced options.";
       if (!opts.example) root.appendChild(add(el("div", "row small muted"), icon(simulated ? "flask" : "info"), el("span", "", note)));

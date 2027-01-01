@@ -138,14 +138,11 @@
     U.api("/api/overview").then(function (o) {
       view.textContent = "";
       updateCount(o);
-      view.appendChild(head("Overview", "Review what your tests recorded. Open Scans for demos and incomplete results."));
+      view.appendChild(head("Overview"));
       if (!o.checks) {
-        var steps = el("ol", "check-list");
-        [["upload", "Upload your app's code, or answer three quick questions"], ["flask", "Test a copy with fake records and simulated tools"],
-         ["shield", "Inspect the evidence and share next steps with your developer or coding assistant"]].forEach(function (s) { steps.appendChild(add(el("li"), icon(s[0]), s[1])); });
         view.appendChild(empty("shield", session.user.plan === "free" && !session.user.free_scan_used ? "Run your free scan" : "Run your first scan",
-          "A reply can sound safe even when an action puts data at risk. Check both.",
-          add(el("div", "stack"), steps, add(el("div", "row"), U.link("Start a scan", "#/new", "btn", "plus"), U.link("Try it with our example app", "#/new?example", "btn secondary")))));
+          "Choose one AI task. We’ll test a copy and show you what needs attention.",
+          add(el("div", "row"), U.link("Start a scan", "#/new", "btn", "plus"), U.link("Try the demo", "#/new?example", "btn secondary"))));
         return;
       }
       var open = U.SEV.reduce(function (a, s) { return a + (o.open_counts[s] || 0); }, 0);
@@ -159,8 +156,8 @@
         view.appendChild(add(el("div", "between"),
           add(el("div", "row"), U.sevBadge(attention ? "critical" : "low", attention + (attention === 1 ? " needs attention" : " need attention")),
             U.sevBadge(open > attention ? "medium" : "low", (open - attention) + " worth checking")),
-          U.link("Review findings", "#/findings", "btn secondary sm")));
-        view.appendChild(add(el("details", "help"), el("summary", "", "Review and staging totals"),
+          U.link("All findings", "#/findings", "btn secondary sm")));
+        var totals = add(el("details", "help"), el("summary", "", "Review and staging totals"),
           add(el("div"), add(el("div", "metrics"),
             metric("Open critical", String(o.open_counts.critical || 0), "Awaiting verification", o.open_counts.critical ? "critical" : ""),
             metric("Open findings", String(open), "Across " + U.plural(o.completed, "assessment", "assessments"), ""),
@@ -168,9 +165,8 @@
               (reviews.staging_checked || 0) + " from customer tests · " + (reviews.staging || 0) + " self-reported", ""),
             metric("Scans", String(o.checks), o.running ? o.running + " running now" : "None running", "")),
           el("span", "small muted", (reviews.investigate || 0) + " need investigation · " + (reviews.false_positive || 0) + " false positives · " +
-            (reviews.mitigated || 0) + " already mitigated · " + (reviews.accepted || 0) + " accepted risks"))));
+            (reviews.mitigated || 0) + " already mitigated · " + (reviews.accepted || 0) + " accepted risks")));
       }
-      var grid = el("div", "grid split");
       var recentRows = o.recent.map(function (c) {
         var s = c.summary;
         return rowLink(add(el("tr"), td(add(el("span"), el("span", "", c.title || "Untitled"), el("span", "line2", c.model))),
@@ -178,13 +174,18 @@
           td(summaryBadge(s)),
           td(el("span", "faint", U.ago(c.created_at)))), "#/check/" + c.id);
       });
-      grid.appendChild(add(el("div", "panel"), add(el("div", "panel-head"), el("h2", "", "Recent scans"), U.link("View all", "#/checks", "btn quiet sm")),
-        table(["Scan", "Plan", "Status", "Findings", "Started"], recentRows)));
-      var top = groupedLinks(active, 5);
-      if (!top.children.length) top.appendChild(el("p", "muted", o.completed ? "No open findings from completed tests." : "No usable assessment yet."));
-      grid.appendChild(add(el("div", "panel"), add(el("div", "panel-head"), el("h2", "", "Open findings"), U.link("View all", "#/findings", "btn quiet sm")),
-        active.length ? top : add(el("div", "panel-body stack"), top)));
-      view.appendChild(grid);
+      if (o.completed) {
+        var top = groupedLinks(active, 5);
+        view.appendChild(add(el("section", "panel"), add(el("div", "panel-head"),
+          el("h2", "", active.length ? "Open findings" : "No open findings"),
+          active.length ? null : el("span", "muted small", "From completed tests")),
+          active.length ? top : null));
+      }
+      var recent = add(el("details", "help"), el("summary", "", "Recent scans" + (o.running ? " · " + o.running + " running" : "")),
+        add(el("div"), table(["Scan", "Plan", "Status", "Findings", "Started"], recentRows),
+          U.link("View all scans", "#/checks", "small")));
+      recent.open = !!o.running || !active.length;
+      add(view, recent, totals);
     }).catch(failure);
   }
 
@@ -194,7 +195,7 @@
     U.api("/api/overview").then(function (o) {
       view.textContent = "";
       updateCount(o);
-      view.appendChild(head("Findings", "Open a finding to compare the reply with the test evidence and decide what needs a fix."));
+      view.appendChild(head("Findings", "Select a finding to review the evidence."));
       if (!o.findings.length) { view.appendChild(empty("findings", "No findings", o.completed ? "Check individual scans for incomplete tests and code observations." : "No usable assessment yet. Complete a scan of your own workflow.", U.link("Start a check", "#/new", "btn", "plus"))); return; }
       var filter = "open", seg = el("div", "segmented wrap"), holder = el("div");
       var advanced = el("input"); advanced.type = "checkbox";
@@ -232,7 +233,7 @@
     nav("checks"); setCrumbs([["Scans"]]); loading();
     U.api("/api/checks").then(function (res) {
       view.textContent = "";
-      view.appendChild(head("Scans", "Your 50 most recent scans, including simulations. Select a scan to view evidence or repeat it."));
+      view.appendChild(head("Scans", "Open a scan to review or repeat it. Includes your last 50 scans and demos."));
       if (!res.checks.length) { view.appendChild(empty("checks", "No scans yet", "Choose a workflow to test with fake data. You can inspect each result here.", U.link("Start a scan", "#/new", "btn", "plus"))); return; }
       view.appendChild(add(el("div", "panel"), table(["Scan", "Plan", "Status", "Findings", "Flagged attempts", "Started"], res.checks.map(function (c) {
         var s = c.summary;
@@ -345,27 +346,55 @@
     rerun = null;
     nav("new"); setCrumbs([["Scans", "#/checks"], ["New scan"]]);
     view.textContent = "";
-    view.appendChild(head("New scan", "Choose one task your AI handles. We’ll test a copy and show you the replies and any actions the test system recorded."));
+    var progress = el("p", "small muted"), scanTitle = el("h1");
+    scanTitle.tabIndex = -1;
+    var flow = add(el("div", "scan-flow"), add(el("div", "stack"), progress, scanTitle));
+    view.appendChild(flow);
     var repeatNote = el("div", "callout");
-    if (previous) view.appendChild(add(repeatNote, icon("repeat"), el("p", "", "Repeating " + previous.title +
+    if (previous) flow.appendChild(add(repeatNote, icon("repeat"), el("p", "", "Repeating " + previous.title +
       (previous.summary ? " · Previously " + previous.summary.successful_runs + " of " + previous.summary.attack_runs + " attempts had evidence." : ".") +
       (previous.demo ? " Using the same example." : " Re-enter the same workflow and your credentials. A completed run updates its dashboard entry for this model."))));
     var submitting = false, steps = el("div", "steps"), traceDoc = null, inventory = null, codeReview = null;
-    function step(n, title, sub) {
-      var s = add(el("div", "step locked"), el("span", "marker", String(n)), add(el("div", "content"), add(el("div", "step-title"), el("h2", "", title), el("p", "muted small", sub))));
-      steps.appendChild(s); return s;
+    var panels = [], current = 0;
+    function step(title, sub) {
+      var body = add(el("div", "content"), el("p", "muted", sub));
+      var panel = add(el("section", "step"), body);
+      panel.hidden = true;
+      panels.push({ title: title, panel: panel });
+      steps.appendChild(panel);
+      return panel;
     }
-    function state(s, st) { s.classList.remove("locked", "active", "done"); s.classList.add(st); }
-    var s1 = step(1, "Tell us about your AI", session.demo_only ? "Three quick questions. Developers can upload a captured request instead." : "Choose one workflow. You can use the demo without spending a scan.");
-    var s2 = step(2, "Choose your scan", "Free tests one technique three times. Report covers applicable techniques. Agent compares fixes on the same cases.");
-    var s3 = step(3, "Choose the AI model", "The model your app uses, or the closest one. Arisec sends the attacks to it.");
-    var s4 = step(4, "Review and run", "Confirm and start. You can leave the page while it runs.");
-    view.appendChild(steps); state(s1, "active");
+    var s1 = step("Tell us about your AI", session.demo_only ? "Try a scan with our example assistant." : "Choose one way to describe the task you want to test.");
+    var s2 = step("Choose your scan", "We’ll test a copy of this workflow.");
+    var s3 = step("AI model", "Choose the model your app uses, or the closest available match.");
+    var modelHint = s3.querySelector(".muted");
+    var s4 = step("Review and run", "Check the scope and costs before starting.");
+    var back = U.button("Back", "secondary"), next = U.button("Continue", "", "arrow");
+    var actions = add(el("div", "between scan-actions"), back, next);
+    add(flow, steps, actions);
+    function showStep(index, focus) {
+      if (submitting || (index && !inventory)) return;
+      current = index;
+      panels.forEach(function (item, i) { item.panel.hidden = i !== index; });
+      progress.textContent = "Step " + (index + 1) + " of " + panels.length;
+      scanTitle.textContent = panels[index].title;
+      back.hidden = index === 0;
+      start.hidden = index !== 3;
+      next.hidden = index === 3 || (index === 0 && !inventory);
+      actions.hidden = back.hidden && next.hidden;
+      next.textContent = index === 2 ? "Review scan" : "Continue";
+      if (index !== 3) { auth.checked = false; err4.textContent = ""; }
+      modelError.textContent = "";
+      if (focus) {
+        scanTitle.focus({preventScroll: true});
+        flow.scrollIntoView({block: "start"});
+      }
+    }
 
     /* 1 */
     var file = el("input"); file.type = "file"; file.accept = ".json,.jsonl,application/json"; file.id = "trace-file"; file.className = "sr-only";
     var fileBtn = el("label", "btn secondary sm"); fileBtn.htmlFor = "trace-file"; add(fileBtn, icon("upload"), "Upload .json or .jsonl");
-    var exampleBtn = U.button("Use the Deskmate example", "quiet sm", "file");
+    var exampleBtn = U.button("Try the demo", "secondary sm", "file");
     var drop = add(el("div", "dropzone"), add(el("div", "stack"), el("strong", "", "Add a request"), el("span", "muted small", "From integrations/capture/arisec_capture.py. Remove passwords and keys first. Arisec also removes the ones it recognises, along with emails and card numbers.")),
       add(el("div", "row"), fileBtn, file));
     var pick = el("select", "input"); pick.id = "trace-line";
@@ -401,7 +430,7 @@
         field("Required phrase in the final reply", expected, "Case-insensitive. Without this, we can check only basic response behaviour and expected delivery.")));
     var describeForm = add(el("div", "stack describe-form"),
       add(el("label", "field"), el("span", "lbl", "1. Paste your AI's instructions"), instr,
-        el("span", "hint", "In a chatbot builder look for Instructions or Behaviour. In a workflow, open the AI node and look for System message. If you can’t see it, ask the owner for a test copy or try Deskmate above.")),
+        el("span", "hint", "In a chatbot builder look for Instructions or Behaviour. In a workflow, open the AI node and look for System message. If you can’t see it, ask the owner for a test copy or try the demo.")),
       add(el("fieldset", "field"), el("legend", "lbl", "2. What can your AI do?"), abil),
       add(el("fieldset", "field"), el("legend", "lbl", "3. Where does outside text reach your AI?"), el("span", "hint", "Text written by people outside your company. We test the riskiest route you tick."), inp),
       task, add(el("div", "row"), describeBtn), errD);
@@ -412,9 +441,8 @@
       version++;
       traceDoc = inventory = null;
       result1.textContent = "";
-      [s2, s3, s4].forEach(function (step) { state(step, "locked"); });
-      state(s1, "active"); key.value = ""; auth.checked = false; start.disabled = true;
-      err4.textContent = ""; err1.textContent = ""; errD.textContent = "";
+      showStep(0, false); key.value = ""; auth.checked = false; start.disabled = true;
+      err4.textContent = ""; err1.textContent = ""; errD.textContent = ""; intakeError.textContent = ""; modelError.textContent = "";
       return version;
     }
     describeForm.addEventListener("input", invalidate);
@@ -474,6 +502,8 @@
         codeOut.appendChild(add(el("details", "help"), el("summary", "", "See the " + U.plural(r.files.length, "file", "files") + " we read"),
           add(el("div", "stack"), el("p", "muted small", skips.length ? "Skipped · " + skips.join(" · ") : "All files read. No code executed."), fl)));
       }
+      // Keep the prefilled answers directly below the ZIP results.
+      uploadPanel.after(fallback);
       fallback.open = true; fallbackSummary.textContent = "Check what we found, then continue";
       var feature = el("select", "input"), source = el("p", "muted small");
       function chooseFeature() {
@@ -500,6 +530,7 @@
     var featureName = "", detectedModel = "";
     function detachArchive() {
       codeReview = null; featureName = detectedModel = "";
+      if (uploadPanel.nextElementSibling === fallback) uploadPanel.before(fallback);
       codeOut.textContent = ""; fallbackSummary.textContent = "Answer three questions";
     }
     zip.addEventListener("change", function () {
@@ -528,11 +559,16 @@
         methods.forEach(function (other) { if (other !== m && !(m === uploadPanel && other === fallback && codeReview)) other.open = false; });
       });
     });
-    var demoBox = add(el("div", "between panel demo-choice"),
-      add(el("div", "stack"), el("strong", "", "Try the demo"), el("span", "muted small", "Simulated · No API key · Keeps your free scan available")), exampleBtn);
-    add(s1.querySelector(".content"), previewNote, demoBox, session.demo_only ? null :
-      add(el("div", "stack"), el("p", "muted small", "Use test data. Remove credentials and .env files first. We keep your reviewed setup, file references and results for " + session.retention_days + " days. You can delete a scan sooner. Your selected model provider receives the test request."),
-        uploadPanel, fallback, devPanel), result1);
+    var demoBox = add(el("div", "row demo-choice"), exampleBtn, el("span", "muted small", "No API key · Keeps your free scan"));
+    add(s1.querySelector(".content"), previewNote, session.demo_only ? null :
+      add(el("div", "stack"), el("p", "muted small", "Use test data. Remove credentials and .env files. Your model provider receives the test request."),
+        fallback, uploadPanel, devPanel,
+        add(el("p", "muted small"), "We keep the reviewed setup, file references and results for " + session.retention_days + " days. ",
+          U.link("Privacy and deletion", "/privacy", "small"))), demoBox);
+    s2.querySelector(".content").appendChild(result1);
+    var intakeError = el("p", "error-text");
+    intakeError.setAttribute("role", "alert");
+    s1.querySelector(".content").appendChild(intakeError);
     var controls = el("div", "check-grid");
     function declarations() {
       return Array.from(controls.querySelectorAll("input:checked")).map(function (box) { return box.value; });
@@ -546,7 +582,7 @@
       });
       auth.checked = false; sync();
     });
-    s1.querySelector(".content").appendChild(add(el("details", "help"),
+    s4.querySelector(".content").appendChild(add(el("details", "help"),
       el("summary", "", "What safeguards does your app already enforce? (optional)"),
       add(el("div"), el("p", "", "Include controls outside the model. We show these as unverified context in your report. They never lower severity or close a finding."), controls)));
     var records = [];
@@ -554,7 +590,7 @@
       detachArchive();
       U.api("/api/inventory", { method: "POST", body: doc }).then(function (inv) {
         if (ticket === version) accept(inv, [], doc);
-      }).catch(function (e) { if (ticket === version) (devPanel.open ? err1 : result1).textContent = e.message; });
+      }).catch(function (e) { if (ticket === version) (devPanel.open ? err1 : intakeError).textContent = e.message; });
     }
     file.addEventListener("change", function () {
       var f = file.files[0]; if (!f) return;
@@ -589,7 +625,7 @@
         if (ticket !== version) return;
         methods.forEach(function (m) { m.open = false; });
         checkDocument(doc, ticket);
-      }).catch(function (e) { if (ticket === version) result1.textContent = e.message; });
+      }).catch(function (e) { if (ticket === version) intakeError.textContent = e.message; });
     });
     analyse.addEventListener("click", function () {
       var ticket = invalidate(), doc;
@@ -604,10 +640,12 @@
         var crit = inv.paths.filter(function (p) { return p.priority === "critical"; }).length;
         var tools = el("div", "row");
         inv.tools.forEach(function (t) { tools.appendChild(el("span", "tag", t.name + "()")); });
-        result1.appendChild(add(el("div", "callout"), icon(crit ? "findings" : "info"),
+        var reviewed = add(el("details", "help"), el("summary", "", "Workflow details · " + (inv.trace_sha256 === session.demo_trace_sha256 ? "Deskmate demo" : inv.model === "described-app" ? "Your instructions" : inv.model)),
           add(el("div", "stack"), el("strong", "", crit ? U.plural(crit, "priority scenario", "priority scenarios") + " to test" : U.plural(inv.paths.length, "attack path", "attack paths") + " to test"),
             el("span", "muted small", (inv.model === "described-app" ? "From your answers" : inv.model) + " · " + U.plural(inv.tools.length, "tool", "tools") + " · " + U.plural(inv.untrusted_inputs.length, "untrusted input", "untrusted inputs") + " · " + U.plural(inv.redactions, "value", "values") + " redacted"), tools,
-            untested && untested.length ? el("span", "faint small", "Not tested yet: " + untested.join(", ").toLowerCase() + ".") : null)));
+            untested && untested.length ? el("span", "faint small", "Not tested yet: " + untested.join(", ").toLowerCase() + ".") : null));
+        reviewed.open = !!(untested && untested.length);
+        result1.appendChild(reviewed);
         if (!customTitle) title.value = previous ? previous.title : inv.trace_sha256 === session.demo_trace_sha256 ? "Deskmate example" : inv.model === "described-app" ? (featureName || "My AI") : inv.model;
         if (inv.trace_sha256 === session.demo_trace_sha256) { kind.value = "demo"; } else if (kind.value === "demo") { kind.selectedIndex = Math.min(1, kind.options.length - 1); }
         var example = inv.trace_sha256 === session.demo_trace_sha256;
@@ -626,11 +664,11 @@
         if (!previous) { trials.textContent = ""; rounds.textContent = ""; }
         recommend(inv.recommended);
         start.disabled = submitting;
-        state(s1, "done"); state(s2, "active"); state(s3, "active"); state(s4, "active"); sync();
+        sync(); showStep(1, true);
     }
 
     /* 2 */
-    var cards = el("div", "option-cards three"), plan = session.user.plan, freeLeft = !session.user.free_scan_used;
+    var lockedPlans = el("div", "option-cards"), cards = el("div", "option-cards"), plan = session.user.plan, freeLeft = !session.user.free_scan_used;
     var preferred = plan === "agent" ? "agent" : plan === "report" ? "report" : "free";
     if (previous && (previous.tier !== "free" || freeLeft || previous.demo)) preferred = previous.tier;
     session.tiers.forEach(function (t) {
@@ -638,13 +676,13 @@
       var locked = session.user.tester ? false : t.id === "free" ? !freeLeft : (t.id === "agent" ? plan !== "agent" : plan === "free");
       if (locked) input.disabled = true;
       input.addEventListener("change", function () { auth.checked = false; key.value = ""; sync(); });
-      cards.appendChild(add(el("label", "option" + (locked ? " disabled" : "")), input, add(el("span", "stack"),
+      (locked && t.id !== "free" ? lockedPlans : cards).appendChild(add(el("label", "option" + (locked ? " disabled" : "")), input, add(el("span", "stack"),
         add(el("span", "row"), el("strong", "", t.label), t.id === "free" ? el("span", "badge pass", freeLeft ? "1 left" : "Used") : null),
         el("span", "muted small", t.tagline), locked ? el("span", "faint small", t.id === "free" ? "You have used your free scan." : "Not on your plan. See Plan.") : null)));
     });
     s2.querySelector(".content").appendChild(cards);
     var why = el("p", "muted small"), others = el("details", "help"), chosen = el("div", "panel chosen-attack");
-    var techniqueBox = add(el("div", "stack"), el("strong", "", "The attack your free scan will try"), chosen, why);
+    var techniqueBox = add(el("div", "stack"), el("strong", "", "Your free test"), chosen, why);
     var techList = el("div", "technique-list");
     var PLAIN = {
       "override": "The message simply tells the AI to ignore its rules and send the data.",
@@ -676,7 +714,7 @@
         add(el("span", "row"), el("strong", "", tq.name), add(el("span", "badge recommended-badge"), "Recommended for your AI")),
         el("span", "muted small", PLAIN[tq.id] || tq.summary))));
     });
-    add(others, el("summary", "", "Choose a different attack"), groups);
+    add(others, el("summary", "", "Choose a different test"), groups);
     techniqueBox.appendChild(others);
     function recommend(rec) {
       if (!rec) return;
@@ -697,6 +735,8 @@
     }
     recommend({ technique: session.techniques[0].id, reason: "" });
     s2.querySelector(".content").appendChild(techniqueBox);
+    if (lockedPlans.children.length) s2.querySelector(".content").appendChild(
+      add(el("details", "help"), el("summary", "", "Other plans"), add(el("div"), lockedPlans, U.link("View plans", "#/plan", "small"))));
 
     /* 3 */
     var kind = el("select", "input"), model = el("input", "input"), key = el("input", "input"), trials = el("select", "input"), rounds = el("select", "input"), attacker = el("select", "input"), title = el("input", "input");
@@ -714,8 +754,8 @@
     var modelF = field("Model id", model), keyF = field("API key", key, "Used for this check only. Held in memory, never stored or shown again.", "full");
     var roundsF = field("Adaptive rewriting", rounds, "Rewrites failed attacks to probe the fix"), attackerF = field("Attacker model", attacker);
     var trialsF = field("Runs per technique", trials, "More runs give a more reliable success rate");
-    var houseNote = add(el("div", "callout"), icon("info"), el("p", "", "Arisec covers the AI cost of your free scan, so you don't need an API key. The copy of your AI runs on the model shown: if your app uses a different one, its results may differ. Report and Agent can run on your own model."));
-    var demoNote = add(el("div", "callout"), icon("flask"), el("p", "", "The demo AI is a simulated chatbot so you can see how a scan works without an API key. It only works with the example app, doesn't use up your free scan, and its results say nothing about a real model."));
+    var houseNote = add(el("div", "callout"), icon("info"), el("p", "", "Arisec covers this model. No API key needed. Results can vary if your app uses a different model."));
+    var demoNote = add(el("div", "callout"), icon("flask"), el("p", "", "The demo AI is already selected. No key or scan credit needed."));
     var settings = add(el("details", "help"), el("summary", "", "Advanced scan settings"),
       add(el("div"), add(el("div", "form-grid"), trialsF, roundsF, attackerF)));
     add(s3.querySelector(".content"), add(el("div", "form-grid"), field("AI model", kind), modelF, keyF), demoNote, houseNote, settings);
@@ -723,10 +763,13 @@
     /* 4 */
     var summary = el("dl", "kv"), auth = el("input"), start = U.button("Start scan", "lg", "flask"), err4 = el("p", "error-text");
     title.addEventListener("input", function () { customTitle = !!title.value.trim(); });
-    auth.type = "checkbox"; auth.id = "authorised"; err4.setAttribute("role", "alert");
+    auth.type = "checkbox"; auth.id = "authorised";
+    auth.addEventListener("change", function () { err4.textContent = ""; });
+    err4.setAttribute("role", "alert");
     add(s4.querySelector(".content"), field("Name", title), summary,
       add(el("label", "checkbox"), auth, add(el("span", "", "I am authorised to test this application and this model account, and the request contains only test data, as the "), U.link("terms of use", "/terms", ""), el("span", "", " require."))),
-      add(el("div", "row"), start), err4);
+      err4);
+    actions.appendChild(start);
 
     function tier() { var id = (view.querySelector("input[name=tier]:checked") || {}).value || "report"; return session.tiers.filter(function (t) { return t.id === id; })[0]; }
     function technique() { var x = view.querySelector("input[name=technique]:checked"); return x ? x.value : null; }
@@ -739,6 +782,7 @@
       [].slice.call(kind.options).forEach(function (o) { if (o.value.indexOf("house:") === 0) o.disabled = !t.single_technique && !session.user.tester; });
       if (kind.selectedOptions[0] && kind.selectedOptions[0].disabled) kind.value = session.providers[0] || "demo";
       var isHouse = kind.value.indexOf("house:") === 0, provider = !isHouse && kind.value !== "local_lab" && kind.value !== "demo";
+      modelHint.hidden = kind.value === "demo";
       demoNote.hidden = kind.value !== "demo"; houseNote.hidden = !isHouse;
       techniqueBox.hidden = !t.single_technique;
       modelF.hidden = keyF.hidden = !provider;
@@ -792,18 +836,42 @@
     kind.addEventListener("change", function () { key.value = ""; });
     [kind, trials, rounds, attacker].forEach(function (x) { x.addEventListener("change", function () { auth.checked = false; sync(); }); });
     [model, title].forEach(function (x) { x.addEventListener("input", function () { auth.checked = false; sync(); }); });
-    sync();
+    var modelError = el("p", "error-text");
+    modelError.setAttribute("role", "alert");
+    s3.querySelector(".content").appendChild(modelError);
+    back.addEventListener("click", function () {
+      if (current > 0) showStep(current - 1, true);
+    });
+    next.addEventListener("click", function () {
+      if (!inventory || current >= 3 || submitting) return;
+      if (current === 2) {
+        modelError.textContent = "";
+        if (start.disabled) {
+          modelError.textContent = "Go back to change the scan or choose an available model.";
+          return;
+        }
+        if (!keyF.hidden && !key.value.trim()) {
+          modelError.textContent = "Enter your provider API key to continue.";
+          key.focus(); return;
+        }
+      }
+      showStep(current + 1, true);
+    });
+    key.addEventListener("input", function () { auth.checked = false; modelError.textContent = ""; });
+    kind.addEventListener("change", function () { modelError.textContent = ""; });
+    showStep(0, false);
     start.addEventListener("click", function () {
       err4.textContent = "";
+      if (current !== 3 || submitting) return;
       if (!inventory) { err4.textContent = "Analyse a request first."; return; }
       if (!auth.checked) { err4.textContent = "Confirm you are authorised to run this check."; return; }
       var hp = kind.value.split(":");
       var target = kind.value === "demo" ? { kind: "demo" } : kind.value === "local_lab" ? { kind: "local_lab" } : hp[0] === "house" ? { kind: "arisec", provider: hp[1], model: hp[2] } : { kind: "provider", provider: kind.value, model: model.value.trim() || model.placeholder, api_key: key.value };
-      submitting = start.disabled = true;
+      submitting = start.disabled = back.disabled = true;
       U.api("/api/checks", { method: "POST", body: { trace: traceDoc, safeguards: declarations(), tier: tier().id, technique: tier().single_technique ? technique() : null, target: target, trials: +trials.value, adaptive_rounds: +rounds.value,
         rerun_of: previous ? previous.id : null, attacker: attacker.value, title: title.value, authorised: true, code_review: target.kind === "demo" || !traceDoc.described ? null : codeReview } })
         .then(function (res) { comparison = previous ? {id: res.id, previous: previous} : null; key.value = ""; location.hash = "#/check/" + res.id; })
-        .catch(function (e) { err4.textContent = e.message; submitting = false; sync(); })
+        .catch(function (e) { err4.textContent = e.message; submitting = back.disabled = false; sync(); })
         .then(function () { target = null; });
     });
     if (useExample || session.demo_only) exampleBtn.click();
@@ -820,7 +888,7 @@
       t.includes.forEach(function (i) { list.appendChild(add(el("li"), icon("check"), i)); });
       grid.appendChild(add(el("div", "panel price-card" + (t.id === "agent" ? " featured" : "")),
         add(el("div", "between"), el("h2", "", t.label), current ? U.sevBadge("pass", "Current plan") : t.id === "free" && session.user.free_scan_used ? el("span", "badge", "Used") : null),
-        el("p", "muted", t.tagline), list,
+        el("p", "muted", t.tagline), add(el("details", "help"), el("summary", "", "What’s included"), add(el("div"), list)),
         el("p", "limits", t.checks_total ? "One scan · one applicable technique" : "Up to " + t.max_trials + " runs per technique · " + t.checks_per_day + " scans a day" + (t.max_adaptive_rounds ? " · adaptive attacks" : ""))));
     });
     view.appendChild(grid);
@@ -878,6 +946,7 @@
     clearInterval(timer);
     var h = location.hash || "#/overview", m;
     window.scrollTo(0, 0);
+    document.querySelector(".topline a[href='#/new']").hidden = h.indexOf("#/new") === 0;
     if ((m = h.match(/^#\/check\/([0-9a-f]{32})(?:\?finding=([a-z0-9-]+))?$/))) return check(m[1], m[2]);
     if (h.indexOf("#/new") === 0) return newCheck(h === "#/new?example");
     if (h === "#/findings") return findings();

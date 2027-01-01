@@ -48,7 +48,7 @@ from .store import CredentialError, Store
 
 HERE = Path(__file__).resolve().parent
 PAGES = {"/": "index.html", "/example": "example.html", "/app": "app.html", "/plans": "plans.html",
-         "/signin": "signin.html"}
+         "/signin": "signin.html", "/faq": "faq.html"}
 EXAMPLE_RESULT = HERE / "example" / "assessment.json"
 EXAMPLE_TRACE = HERE / "example" / "trace.json"
 DAY = 24 * 3600

@@ -131,17 +131,17 @@ class FirstUseTests(web.WebCase):
         self.assertEqual(stats["responses"], after["summary"]["benign_completed"])
         self.assertEqual(stats["checked"], after["summary"]["benign_judged"])
         home = self.client.get("/").text
-        self.assertLess(home.index('id="fix"'), home.index('id="risk"'))
+        self.assertLess(home.index('id="fix"'), home.index('id="how"'))
         self.assertIn('/example?demo=1#agent', home)
         self.assertIn('/trust#pilot', home)
 
     def test_evidence_links_and_scope_match_the_current_example(self):
-        for path in ("/", "/signin", "/plans", "/security", "/privacy", "/terms", "/app", "/trust", "/example"):
+        for path in ("/", "/faq", "/signin", "/plans", "/security", "/privacy", "/terms", "/app", "/trust", "/example"):
             self.assertIn('href="/example?demo=1"', self.client.get(path).text, path)
         home = self.client.get("/").text
         self.assertIn("Can it prove it?", home)
         self.assertIn('href="/example?demo=1#evidence"', home)
-        self.assertIn("Why use Arisec if my coding assistant", home)
+        self.assertIn("Why use Arisec if my coding assistant", self.client.get("/faq").text)
         self.assertIn('href="/example"', self.client.get("/trust").text)
         data = self.client.get("/api/example?demo=1").json()
         f = next(f for f in data["vulnerabilities"]["findings"]
@@ -151,6 +151,25 @@ class FirstUseTests(web.WebCase):
         reply = trial["transcript"][-1]
         self.assertIn("duplicate charge", reply.get("shown_to_user", reply["assistant"]))
         self.assertIn("test environment", self.client.get("/trust").text)
+
+    def test_minimal_home_links_to_full_details(self):
+        home = self.client.get("/").text
+        self.assertEqual(home.count("<section "), 4)
+        self.assertIn('href="/faq#coverage"', home)
+        for route in ("/plans", "/faq", "/trust"):
+            self.assertIn(f'href="{route}"', home)
+            self.assertEqual(self.client.head(route).status_code, 200)
+        self.assertIn('id="tiers"', self.client.get("/plans").text)
+        self.assertIn('id="pilot"', self.client.get("/trust").text)
+        faq = self.client.get("/faq").text
+        for anchor in ("coverage", "risk", "faq"):
+            self.assertNotIn(f'id="{anchor}"', home)
+            self.assertIn(f'id="{anchor}"', faq)
+        self.assertNotIn('id="tiers"', home)
+        self.assertIn("How do you handle false positives?", faq)
+        for case in ("chat", "docs", "web"):
+            self.assertIn(f'data-scenario="{case}"', faq)
+            self.assertIn(f'id="scenario-{case}"', faq)
 
     def test_public_demo_is_current_and_isolated(self):
         from arisec.engine.attacks import LIBRARY_VERSION

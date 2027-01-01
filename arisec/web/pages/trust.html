@@ -7,7 +7,7 @@
 <a class="skip" href="#main">Skip to content</a>
 <header class="site-header"><div class="container">
   <a class="brand" href="/" data-logo>Arisec</a>
-  <nav class="site-nav" aria-label="Main"><a href="/#how">How it works</a><a href="/example?demo=1">Example report</a><a href="/#pricing">Pricing</a><a href="/#faq">FAQ</a></nav>
+  <nav class="site-nav" aria-label="Main"><a href="/#how">How it works</a><a href="/example?demo=1">Demo</a><a href="/plans">Pricing</a><a href="/trust">Trust</a><a href="/faq">FAQ</a></nav>
   <div class="site-actions" id="site-actions"><a class="btn quiet sm" href="/signin">Sign in</a><a class="btn sm" href="/signin#create">Get a free scan</a></div>
 </div></header>
 <main id="main" class="container">
@@ -26,22 +26,22 @@
     <h2>What we know about false alarms</h2>
     <p>We have no independent estimate of our real-world false-positive rate yet. Our automated checks use 576 examples derived from 48 synthetic scenarios. They check how we classify known examples. They cannot tell us how often a customer will receive a false alarm.</p>
     <p>For instance, quoting a public test phrase while refusing a request can be harmless. If the simulated mail system accepted private test data for an outside address, a refusal in the reply cannot undo that action.</p>
-    <h2>What an independent evaluation needs to cover</h2>
-    <p>Our plan is to have independent reviewers assess examples from consenting teams, including tests that raised no alert. We will report how often safe cases were flagged, how many alerts were incorrect, what was missed and how many cases were unclear. We will distinguish replay results from checks in the participating teams’ own test environments.</p>
-    <h2 id="pilot">Join the validation pilot</h2>
+    <details class="help"><summary>What will independent reviewers check?</summary><div>
+    <p>Our plan is to have independent reviewers assess examples from consenting teams, including tests that raised no alert. We will report how often safe cases were flagged, how many alerts were incorrect, what was missed and how many cases were unclear. We will distinguish replay results from checks in the participating teams’ own test environments.</p></div></details>
+    <details class="help" id="pilot"><summary>Join the validation pilot</summary><div>
     <p>We’re looking for teams with an AI feature and independent reviewers. Teams choose one workflow they’re authorised to test and compare the report with their own test environment. Reviewers judge anonymised examples before seeing Arisec’s verdict.</p>
     <p>To express interest, email %%CONTACT%% with the subject “Validation pilot” and tell us whether you’re a team or a reviewer. Please leave out customer data, code, keys and scan reports.</p>
-    <p>We’ll agree what can be shared, who can see it and when to delete it before collecting examples. Publishing a customer story requires separate permission. <a href="https://github.com/amarisseb/LLM-Security-Scan-Pipeline/blob/arisec/standalone/docs/validation-pilot.md">Read the pilot protocol</a>.</p>
+    <p>We’ll agree what can be shared, who can see it and when to delete it before collecting examples. Publishing a customer story requires separate permission. <a href="https://github.com/amarisseb/LLM-Security-Scan-Pipeline/blob/arisec/standalone/docs/validation-pilot.md">Read the pilot protocol</a>.</p></div></details>
     <h2 id="operator">Who runs Arisec</h2>
     <p>Arisec is run by %%OPERATOR%%. Contact %%CONTACT%% with questions about the product or a result.</p>
-    <h2>Your feedback is optional</h2>
-    <p>You can tell us whether a finding reflects your app. Your answer stays with your scan. It does not change the evidence or close a finding. We do not use it to train models or count it as independent validation. You can change a finding’s status separately under Advanced options.</p>
+    <details class="help"><summary>How is optional feedback used?</summary><div>
+    <p>You can tell us whether a finding reflects your app. Your answer stays with your scan. It does not change the evidence or close a finding. We do not use it to train models or count it as independent validation. You can change a finding’s status separately under Advanced options.</p></div></details>
     <p><a href="/example?demo=1">Explore a sample report</a> · <a href="/privacy">How we handle data</a> · <a href="https://github.com/amarisseb/LLM-Security-Scan-Pipeline/blob/arisec/standalone/docs/evidence-review.md">Read the evaluation method</a></p>
   </section>
 </main>
 <footer class="site-footer"><div class="container between">
-  <span>© Arisec · AI security testing for small teams · <a href="/trust">How we validate results</a> · <a href="/security">Security</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></span>
-  <span>Scans use fake records and simulated tools. Results apply to the setup tested.</span>
+  <span>© Arisec · <a href="/trust#operator">About</a> · <a href="/trust#pilot">Validation pilot</a></span>
+  <span><a href="/security">Security</a> · <a href="/privacy">Privacy</a> · <a href="/terms">Terms</a></span>
 </div></footer>
 <script src="/static/ui.js"></script><script src="/static/site.js"></script>
 </body></html>
