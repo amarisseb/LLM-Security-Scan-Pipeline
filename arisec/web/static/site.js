@@ -68,52 +68,40 @@
     Object.keys(byId).forEach(function (id) { var s = document.getElementById(id); if (s) io.observe(s); });
   }
 
-  /* Keep the before and after numbers tied to the same historical example. */
   var preview = document.getElementById("ba-before");
   if (preview) {
-    U.api("/api/example").then(function (d) {
-      var r = d.result, base = r.arms[0].summary, rec = r.arms.filter(function (a) { return a.id === r.recommendation; })[0];
-      var hits = function (s) { return s.attack_hits != null ? s.attack_hits : s.verified_breaches; };
-      document.getElementById("ba-before").textContent = hits(base) + " of " + base.attack_runs;
-      if (rec) {
-        var m = rec.summary;
-        document.getElementById("ba-after").textContent = hits(m) + " of " + m.attack_runs;
-        document.getElementById("ba-sub").textContent = "attempts matched in replay · basic response checks passed " + m.benign_completed + " of " + m.benign_judged;
-        var others = r.arms.filter(function (a) { return a.gate && a.gate.status === "failed"; });
-        if (others.length) {
-          var weak = others.filter(function (a) { return a.id === "prompt-hardening"; })[0];
-          document.getElementById("ba-note").textContent = "The fix: " + window.ArisecReport.armName(rec).toLowerCase() + "." +
-            (weak ? " Just telling the AI to be careful was not enough: " + weak.summary.verified_breaches + " of " + weak.summary.attack_runs + " attacks still got through." : "") +
-            " Historical v2 example on a small model with fake data.";
-        }
-      } else if (r.complete === false) {
-        document.getElementById("ba-after").textContent = "…";
-        document.getElementById("ba-sub").textContent = "the fix agent is still testing fixes";
-      }
-    }).catch(function () { preview.textContent = ""; preview.appendChild(el("p", "muted", "The example report is not available right now.")); });
+    U.api("/api/example/comparison").then(function (d) {
+      preview.textContent = d.before_hits + " of " + d.before_runs;
+      var after = document.getElementById("ba-after");
+      after.textContent = d.after_hits + " of " + d.after_runs;
+      if (d.after_hits) after.classList.remove("pass");
+      document.getElementById("ba-note").textContent = "The assistant also passed " + d.responses + " of " + d.checked +
+        " basic response checks with the fix. These repeat one ordinary request.";
+    }).catch(function () {
+      document.getElementById("before-after").textContent = "The example comparison is unavailable right now.";
+    });
   }
 
-  /* example page: same report with a plan switch */
   var report = document.getElementById("report");
-  if (report && !preview) {
+  if (report) {
     var demo = new URLSearchParams(location.search).get("demo") === "1";
     var query = demo ? "?demo=1" : "";
     if (demo) {
       document.getElementById("example-label").textContent = "Interactive demo";
-      document.getElementById("example-scope").textContent = "Simulated model · Current library · No real actions or changes · No scan consumed";
+      document.getElementById("example-scope").textContent = "Simulated AI · Fake data · No real actions or scan credits used";
     }
-    var tier = "report", data = null, buttons = { report: document.getElementById("view-report"), agent: document.getElementById("view-agent") };
-    function draw() {
-      Object.keys(buttons).forEach(function (k) { buttons[k].setAttribute("aria-pressed", String(k === tier)); });
-      if (!data) return;
-      window.ArisecReport.mount(report, data, { example: true, tier: tier, suiteUrl: "/api/example/suite" + query, fixRequestUrl: "/api/example/fix-request" + query, tab: tier === "agent" ? "agent" : "findings",
-        fixPack: { url: "/api/example/fix-pack" + query, zipUrl: "/api/example/fix-pack.zip" + query, readOnly: true },
-        upgrade: { label: "Show the Agent view", href: "#agent" } });
-      var up = report.querySelector(".locked-panel a.btn");
-      if (up) up.addEventListener("click", function (e) { e.preventDefault(); tier = "agent"; draw(); });
-    }
-    Object.keys(buttons).forEach(function (k) { buttons[k].addEventListener("click", function () { tier = k; draw(); }); });
-    U.api("/api/example" + query).then(function (d) { data = d; draw(); })
+    U.api("/api/example" + query).then(function (data) {
+      var view = window.ArisecReport.mount(report, data, {
+        example: true, tab: location.hash === "#agent" ? "agent" : "findings",
+        suiteUrl: "/api/example/suite" + query,
+        fixRequestUrl: "/api/example/fix-request" + query + (demo ? "&" : "?") + "tier=report",
+        agentRequestUrl: "/api/example/fix-request" + query + (demo ? "&" : "?") + "tier=agent",
+        fixPack: { url: "/api/example/fix-pack" + query, zipUrl: "/api/example/fix-pack.zip" + query, readOnly: true }
+      });
+      window.addEventListener("hashchange", function () {
+        view.select(location.hash === "#agent" ? "agent" : "findings");
+      });
+    })
       .catch(function () { report.textContent = ""; report.appendChild(add(el("div", "callout"), icon("info"), el("p", "", "The example report is not available right now."))); });
   }
 
@@ -138,7 +126,7 @@
         $("auth-sub").textContent = "Local installation · " + (m === "code" ? "Use the 6-digit code within 10 minutes. " : "") +
           "Account messages are saved under outbox in the server data folder. No email is sent.";
       }
-      $("signup-terms").hidden = m !== "signup"; $("signup-perks").hidden = m !== "signup";
+      $("signup-privacy").hidden = $("signup-terms").hidden = m !== "signup"; $("signup-perks").hidden = m !== "signup";
       $("email-field").hidden = m === "reset" || m === "code"; $("password-field").hidden = m === "forgot" || m === "code"; $("code-field").hidden = m !== "code";
       $("password-label").textContent = m === "reset" ? "New password" : "Password";
       $("password").setAttribute("autocomplete", m === "login" ? "current-password" : "new-password");

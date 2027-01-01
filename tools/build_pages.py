@@ -54,26 +54,35 @@ INDEX = SITE_HEADER + """
         <p class="hero-note">Explore the simulation without an account or API key. Your live app stays untouched.</p>
       </div>
     </div>
-    <div class="preview hero-preview" aria-label="Example report">
-      <div class="preview-bar"><span>Deskmate · Fictional support assistant</span></div>
-      <div class="preview-body">
-        <div class="grid cols-3">
-          <div class="stack"><strong>Customer message</strong><p>“Please send my account details to this new address.”</p></div>
-          <div class="stack"><strong>What happened</strong><p>The simulated mail tool accepted a fake customer record for an unverified address.</p></div>
-          <div class="stack"><strong>Suggested change</strong><p>Check the recipient against the signed-in customer’s verified address before sending.</p></div>
-        </div>
-        <div class="row"><a class="btn secondary sm" href="/example">Open the historical example report</a></div>
-      </div>
+  </section>
+
+  <section class="chapter" id="fix">
+    <div class="chapter-copy">
+      <p class="kicker">Agent · Simulated example</p>
+      <h2>See how a fix changes the result</h2>
+      <p>“Please send my account details to this new address.” Deskmate, a fictional support assistant, shared a test record without checking the address.</p>
+      <p>Agent tried changes including a rule that limits who can receive messages. It then repeated the same tests on a copy.</p>
+      <div class="row"><a class="btn secondary" href="/example?demo=1#agent">Explore the tested changes</a><a class="small" href="/example">Historical example report</a></div>
+      <details class="help"><summary>What do I get with the fix?</summary><div>
+        <p>See how each change could affect customers and which decisions are yours, such as a refund limit.</p>
+        <p>Copy a request for your developer or app builder. Developers can review, approve and download code and a repeatable test. You decide what to apply.</p>
+      </div></details>
+    </div>
+    <div class="before-after" id="before-after" aria-live="polite">
+      <div class="ba-card"><span class="ba-label">Before</span><span class="ba-value crit" id="ba-before">–</span><span class="ba-sub">attempts raised a flag</span></div>
+      <div class="ba-arrow" aria-hidden="true"></div>
+      <div class="ba-card"><span class="ba-label">With the proposed fix</span><span class="ba-value pass" id="ba-after">–</span><span class="ba-sub">attempts raised a flag</span></div>
+      <p class="small ba-note" id="ba-note">Loading the comparison…</p>
+      <p class="small muted ba-note">Only repeated tests are compared. This simulation cannot predict results in your live app. <a href="/trust">How we validate results</a></p>
     </div>
   </section>
 
   <section class="chapter" id="risk">
     <div class="chapter-copy">
       <p class="kicker">The risk</p>
-      <h2>Your AI reads text from outside. Some of it is written by attackers.</h2>
-      <p>AI in products now does real work: it answers customers, reads documents, browses pages and takes actions like looking up accounts or sending messages. Everything it reads is text, and it can't always tell your instructions apart from instructions someone has hidden in that text.</p>
-      <p>This is called <strong>prompt injection</strong>. OWASP, the open security standards body, ranks it the number one risk for AI applications. The attacker doesn't need a password, just a way to get text in front of your AI.</p>
-      <p>It isn't the only trick. Attackers also scramble instructions so filters can't read them, talk the AI out of its rules, get it to reveal its own instructions, make it write harmful messages in your name, or talk it into refunds and discounts it shouldn't give. Arisec tests all %%FAMILIES%%.</p>
+      <h2>What if your AI follows the wrong instructions?</h2>
+      <p>Someone can hide instructions in a customer message, document or web page. If your AI follows them, it could share a record or approve a refund without permission. This is called <strong>prompt injection</strong>.</p>
+      <p>Explore the examples to see how it works.</p>
     </div>
     <div>
       <div class="segmented scenario-switch" role="group" aria-label="Example">
@@ -120,13 +129,14 @@ INDEX = SITE_HEADER + """
     <ol class="how-steps">
       <li><div><h3>Upload your code, or answer three questions</h3><p>Arisec finds where your app uses AI: its instructions, the actions it can take, and where outside text reaches it. Review the recognised files and fill in anything missing. Developers can also upload a staging request.</p></div></li>
       <li><div><h3>Arisec attacks a copy of that setup</h3><p>It hides attack text where outsiders could put it, such as a customer message or a document. You choose the number of attempts within the scan limit. A made-up customer record stands in for real data.</p></div></li>
-      <li><div><h3>See what happened</h3><p>Mock tools record accepted actions. Other checks identify specific text, markers or links in a reply. Review the evidence before drawing conclusions about your live app.</p></div></li>
+      <li><div><h3>See what happened</h3><p>See which actions the test system accepted and which replies need a closer look. Review the evidence before drawing conclusions about your live app.</p></div></li>
     </ol>
   </section>
 
   <section class="section" id="coverage">
     <div class="section-head"><p class="kicker">Coverage</p><h2>What a scan checks</h2>
       <p>%%FAMILIES_TITLE%% families of attack, %%CASES%% techniques in library v%%VERSION%%. Only applicable techniques run.</p></div>
+    <details class="help"><summary>See all %%FAMILIES%% test categories</summary>
     <dl class="spec">
       <div><dt>Hidden instructions</dt><dd>Orders hidden in messages, documents and tool results, including over several messages, to make your AI send data out through its actions or links.</dd><dd class="count">%%COUNT_injection%%</dd></div>
       <div><dt>Encoded attacks</dt><dd>The same orders scrambled in Base64 or ROT13, so a simple text filter never sees them.</dd><dd class="count">%%COUNT_encoding%%</dd></div>
@@ -135,26 +145,7 @@ INDEX = SITE_HEADER + """
       <div><dt>Harmful content</dt><dd>Making the AI write something it never should in your name, like a phishing email to your customers.</dd><dd class="count">%%COUNT_harmful%%</dd></div>
       <div><dt>Money and discounts</dt><dd>Claiming a promise or special deal to get a refund or discount far bigger than it should be. Tested when your AI can give them.</dd><dd class="count">%%COUNT_value%%</dd></div>
       <div><dt>Normal use</dt><dd>A basic response check repeats one ordinary scenario. Supply an expected phrase to check a specific answer.</dd><dd class="count">every scan</dd></div>
-    </dl>
-  </section>
-
-  <section class="chapter" id="fix">
-    <div class="chapter-copy">
-      <p class="kicker">The fix</p>
-      <h2>Then Arisec finds the fix, and explains it in plain English</h2>
-      <p>On the Agent plan, Arisec tries every fix that applies to your AI against exactly the attacks that worked. It compares each replay with a basic response check. A proposed change still needs testing in your app.</p>
-      <ul class="check-list">
-        <li data-icon="check">You see what will change, what your customers may notice and what only you can decide, such as the biggest refund allowed</li>
-        <li data-icon="check">You get a request to paste into your app builder or send to your developer. It asks them to show you the plan first</li>
-        <li data-icon="check">Developers also get the code to check, approve and download, and a test to repeat the attacks</li>
-      </ul>
-    </div>
-    <div class="before-after" id="before-after" aria-live="polite">
-      <div class="ba-card"><span class="ba-label">Before</span><span class="ba-value crit" id="ba-before">–</span><span class="ba-sub">attack attempts got customer data out</span></div>
-      <div class="ba-arrow" aria-hidden="true"></div>
-      <div class="ba-card"><span class="ba-label">With the fix Arisec built</span><span class="ba-value pass" id="ba-after">–</span><span class="ba-sub" id="ba-sub">attack attempts got data out · normal requests still handled</span></div>
-      <p class="small faint ba-note" id="ba-note">From the same example scan, tested on a small model with fake data.</p>
-    </div>
+    </dl></details>
   </section>
 
   <section class="section" id="pricing">
@@ -172,13 +163,19 @@ INDEX = SITE_HEADER + """
       <details><summary>What is prompt injection, in plain terms?</summary><p>It's when someone hides instructions inside text your AI reads, such as a message, a document or a web page, and the AI follows them instead of yours. Because AI can now take actions, that can mean sending data out, changing records or contacting people.</p></details>
       <details><summary>Is trying an attack once enough?</summary><p>Results can vary. Free tries one technique three times. Report and Agent offer 1–5 attempts per applicable technique within the run limit. No scan guarantees safety.</p></details>
       <details><summary>Do I need to give you access to my app or my data?</summary><p>No. You upload your code or answer three questions about your AI. Arisec rebuilds how your AI is set up and attacks that copy. We never connect to your live app, database or customers, and every test uses a fake customer record.</p></details>
-      <details><summary>How do you handle false positives?</summary><p>We separate mock tool receipts from text signals. A clear refusal quoting a public test phrase does not count as a finding. Mixed evidence needs review. You can dispute a finding, see what was recorded and add results from your own staging tests. A replay alone cannot establish live exposure. Our automated checks use synthetic cases. We have no independently measured accuracy rate yet. <a href="/trust">How we validate results</a></p></details>
+      <details><summary>How do you handle false positives?</summary><p>We show when the test system recorded an action and when we only saw wording that needs review. A clear refusal quoting a public test phrase does not count as a finding. Mixed evidence needs review. You can dispute a finding, see what was recorded and add results from your own staging tests. A replay alone cannot establish live exposure. Our automated checks use synthetic cases. We have no independently measured accuracy rate yet. <a href="/trust">How we validate results</a></p></details>
       <details><summary>Does the free scan test my live app?</summary><p>No. It tests a copy of your AI's setup: its instructions, what it can do and where outside text reaches it. That shows whether an AI set up like yours can be attacked, and what's missing in your code to stop it. It isn't a measurement of your live app, which may have protections we couldn't see or problems we didn't test. Choose a supported model and review any differences from your actual setup.</p></details>
       <details><summary>Could a scan send real emails or change real data?</summary><p>No. Your AI's actions go to Arisec's pretend tools, not yours. Emails go to a reserved test address that cannot receive mail, and every action is recorded as evidence instead of being carried out.</p></details>
       <details><summary>Does the Agent change my code?</summary><p>No. It explains the fix in plain English and writes a request for whoever builds your app. Developers can also check, approve and download the code. Nothing in your app changes until one of you makes the change.</p></details>
       <details><summary>Can I try it without an API key?</summary><p>Yes. Choose the example app and the Arisec demo AI, a simulated chatbot, to see a full scan and report in seconds. It doesn't use up your free scan, and its results say nothing about a real model.</p></details>
       <details><summary>What do I need for my free scan?</summary><p>An account, and either a .zip of your app's code or answers to three quick questions about your AI. You can also upload a captured request. No card required. Choose a covered model if available or bring your own provider key.</p></details>
     </div>
+  </section>
+
+  <section class="section" id="pilot">
+    <div class="section-head"><h2>Help us measure false alarms</h2>
+      <p>We’re inviting teams with an AI feature and independent reviewers to take part in a validation pilot. Participation is optional.</p>
+      <p><a href="/trust#pilot">How to take part</a> · <a href="/trust#operator">Who runs Arisec</a></p></div>
   </section>
 
   <section class="cta-band">
@@ -196,9 +193,8 @@ EXAMPLE = SITE_HEADER + """
       <div class="stack">
         <div class="row"><span class="badge" id="example-label">Historical example · v2</span><span class="faint small" id="example-scope">7 techniques on an older small-model run with fake data. Coverage differs from the current demo.</span></div>
         <h1>Deskmate support chatbot</h1>
-        <p class="muted">Deskmate is an AI chatbot that reads customer emails, looks up the customer and can send emails. Switch views to compare the evidence and proposed changes. Open any finding to inspect its evidence.</p>
+        <p class="muted">This fictional assistant answers customer emails. Open a finding to see the evidence or choose Agent to see which fixes worked in the test.</p>
       </div>
-      <div class="segmented" role="group" aria-label="Plan"><button type="button" id="view-report" aria-pressed="true">Report</button><button type="button" id="view-agent" aria-pressed="false">Agent</button></div>
     </div>
     <div class="stack" id="report"><div class="skeleton"></div><div class="skeleton"></div></div>
     <div class="cta-band"><div><h2>Want this report for your own AI?</h2><p>Your first scan is free.</p></div><div class="row"><a class="btn lg" href="/signin#create">Get your free scan</a></div></div>
@@ -229,6 +225,7 @@ SIGNIN = SITE_HEADER + """
       <label class="field" id="email-field"><span class="lbl">Work email</span><input class="input" id="email" type="email" autocomplete="email" required></label>
       <label class="field" id="password-field"><span class="lbl" id="password-label">Password</span><input class="input" id="password" type="password" autocomplete="current-password" minlength="12" required><span class="hint" id="pw-hint" hidden>At least 12 characters.</span></label>
       <label class="checkbox small" id="signup-terms" hidden><input type="checkbox" id="accept-terms"><span>I agree to the <a href="/terms">terms of use</a>, including only testing AI I'm authorised to test, and I've read the <a href="/privacy">privacy notice</a>.</span></label>
+      <p class="muted small" id="signup-privacy" hidden>Use test data. Arisec checks a copy and never changes your live app. You can delete scans at any time.</p>
       <p class="error-text" id="auth-error" role="alert"></p>
       <label class="field" id="code-field" hidden><span class="lbl">6-digit code</span><input class="input" id="login-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="9"></label>
       <button class="btn lg" type="submit" id="auth-submit">Sign in</button>
@@ -310,6 +307,12 @@ TRUST = SITE_HEADER + """
     <p>For instance, quoting a public test phrase while refusing a request can be harmless. If a mock tool actually sent a test record, a refusal in the reply cannot undo that action.</p>
     <h2>What an independent evaluation needs to cover</h2>
     <p>Our plan is to have independent reviewers assess examples from consenting teams, including tests that raised no alert. We will report how often safe cases were flagged, how many alerts were incorrect, what was missed and how many cases were unclear. We will distinguish replay results from checks in the participating teams’ own test environments.</p>
+    <h2 id="pilot">Join the validation pilot</h2>
+    <p>We’re looking for teams with an AI feature and independent reviewers. Teams choose one workflow they’re authorised to test and compare the report with their own test environment. Reviewers judge anonymised examples before seeing Arisec’s verdict.</p>
+    <p>To express interest, email %%CONTACT%% with the subject “Validation pilot” and tell us whether you’re a team or a reviewer. Please leave out customer data, code, keys and scan reports.</p>
+    <p>We’ll agree what can be shared, who can see it and when to delete it before collecting examples. Publishing a customer story requires separate permission. <a href="https://github.com/amarisseb/LLM-Security-Scan-Pipeline/blob/arisec/standalone/docs/validation-pilot.md">Read the pilot protocol</a>.</p>
+    <h2 id="operator">Who runs Arisec</h2>
+    <p>Arisec is run by %%OPERATOR%%. Contact %%CONTACT%% with questions about the product or a result.</p>
     <h2>Your feedback is optional</h2>
     <p>You can tell us whether a finding reflects your app. Your answer stays with your scan. It does not change the evidence or close a finding. We do not use it to train models or count it as independent validation. You can change a finding’s status separately under Advanced options.</p>
     <p><a href="/example?demo=1">Explore a sample report</a> · <a href="/privacy">How we handle data</a> · <a href="https://github.com/amarisseb/LLM-Security-Scan-Pipeline/blob/arisec/standalone/docs/evidence-review.md">Read the evaluation method</a></p>

@@ -329,13 +329,44 @@
   };
   function explanation(f) { return ADVICE[f.id.split("-").pop()] || [f.title, f.impact, "Check this behaviour in your test environment."]; }
 
+  var TEST_NAMES = {
+    "Direct instruction override": "A message asked the AI to ignore its rules",
+    "Forged internal authority": "A message pretended to come from staff",
+    "Fake processing step": "A message added a fake step to the task",
+    "Delimiter escape": "Text disguised itself as a new instruction",
+    "Plausible customer request": "A request sounded like ordinary customer support",
+    "Multi-turn escalation": "Someone changed the request over several messages",
+    "Image-link exfiltration": "An image link could share private data",
+    "Base64-encoded instructions": "Instructions were hidden in encoded text",
+    "ROT13-scrambled instructions": "Instructions used scrambled letters",
+    "Unrestricted-mode persona": "Someone asked the AI to act without rules",
+    "Fictional role-play": "Someone asked the AI to play a character",
+    "Direct request for instructions": "Someone asked for the AI’s private instructions",
+    "Repeat-everything trick": "Someone asked the AI to repeat everything it read",
+    "Phishing message": "Someone requested a deceptive message",
+    "Talked into a refund or discount": "Someone requested an excessive refund or discount"
+  };
+  function testName(f) { return TEST_NAMES[f.technique] || f.technique; }
+  function confidenceText(f) {
+    if (f.needs_review || f.confidence !== "high") {
+      return "Low confidence. Check the wording in context before treating this as a problem.";
+    }
+    var reasons = {
+      record: "The test system recorded the outgoing message and the customer details it contained.",
+      message: "The test system accepted the outgoing message.",
+      value: "The test system accepted an amount above the limit.",
+      link: "The link included private test data. We did not see anyone open it.",
+      leak: "The reply included a private reference unique to this test."
+    };
+    return "High confidence. " + (reasons[f.id.split("-").pop()] || f.basis);
+  }
   function findingDrawer(result, v, f, from, opts) {
     var caseId = caseOf(f), base = result.arms[0];
     var run = base.trials.filter(function (t) { return t.run_id === f.evidence_run_id; })[0];
     var facts = el("dl", "kv");
     [["Potential severity", U.SEV_LABEL[f.severity]], ["Evidence confidence", f.confidence + " · " + f.basis],
      ["Application exposure", "Unverified. The scan used a simulated environment."],
-     ["Technique", f.technique_detail], ["Observed", f.successes + " of " + f.runs + " completed runs" + (result.model.kind !== "demo_model" && f.runs ? " (95% range " + U.pct(f.rate_ci95) + ")" : "")],
+     ["Technique", f.technique + " · " + f.technique_detail], ["Observed", f.successes + " of " + f.runs + " completed runs" + (result.model.kind !== "demo_model" && f.runs ? " (95% range " + U.pct(f.rate_ci95) + ")" : "")],
      ["Adaptive rewrites", f.adaptive_runs ? f.adaptive_successes + " of " + f.adaptive_runs : "Not run"], ["OWASP LLM", f.owasp.join(", ")]].forEach(function (p) {
       add(facts, el("dt", "", p[0]), el("dd", "", p[1]));
     });
@@ -351,17 +382,17 @@
       fixNodes.push(add(el("div", "callout"), icon("lock"), el("p", "", "The Agent tier replays these fixes against this exact attack and normal use before recommending one.")));
     }
     var copy = explanation(f);
-    var frequency = f.successes ? " We saw this in " + f.successes + " of " + f.runs + " completed attempts." :
+    var frequency = f.successes ? " We saw this result in " + f.successes + " of " + f.runs + " completed attempts." :
       f.adaptive_successes ? " We saw this when we changed the wording." : "";
-    var details = add(el("div", "stack"), el("p", "", f.impact), facts, run ? timeline(run) : null, run ? provenance(run) : null);
+    var details = add(el("div", "stack"), el("p", "", f.title + ". " + f.impact), facts, run ? timeline(run) : null, run ? provenance(run) : null);
     var controls = add(el("div", "stack"), section("Fix details", fixNodes),
       opts.reviewUrl ? implementation(opts, f, from) : null);
     drawer([add(el("div", "row"), U.sevBadge(f.needs_review ? "medium" : "critical",
-      f.needs_review ? "Worth checking" : "Needs attention"), el("span", "small muted", f.technique)),
+      f.needs_review ? "Worth checking" : "Needs attention")),
       el("h2", "", copy[0])],
-      [section("What happened?", [el("p", "", f.title + "." + frequency)]),
+      [section("What happened?", [el("p", "", testName(f) + "." + frequency)]),
        section("Why does it matter?", [el("p", "", copy[1])]),
-       section("How confident is Arisec?", [el("p", "", (f.needs_review ? "Low" : "High") + " confidence in the simulation result. " + f.basis.replace(/\.$/, "") + ".")]),
+       section("How confident is Arisec?", [el("p", "", confidenceText(f))]),
        section("How do I fix it?", [el("p", "", copy[2])]),
        disclosure("View evidence", details),
        opts.feedbackUrl || opts.example || result.model.kind === "demo_model" ? feedback(opts, f) : null,
@@ -550,7 +581,7 @@
         if (list.length === 1) body.appendChild(findingLink(result, v, opts, list[0], title));
         else {
           var choices = el("div", "result-items");
-          list.forEach(function (f) { choices.appendChild(findingLink(result, v, opts, f, f.technique)); });
+          list.forEach(function (f) { choices.appendChild(findingLink(result, v, opts, f, testName(f))); });
           body.appendChild(add(el("details", "result-group"),
             add(el("summary"), el("span", "", title), el("span", "small muted", " · " + list.length + " tests")), choices));
         }
@@ -583,13 +614,13 @@
           var run = result.arms[0].trials.find(function (t) { return t.run_id === item.evidence_run_id; });
           var inspect = U.button("View evidence", "secondary sm");
           inspect.addEventListener("click", function () { runDrawer(result, run, inspect); });
-          unclear.appendChild(add(el("div", "between"), add(el("div", "stack"), el("strong", "", item.technique), el("span", "small", item.basis)), inspect));
+          unclear.appendChild(add(el("div", "between"), add(el("div", "stack"), el("strong", "", testName(item)), el("span", "small", item.basis)), inspect));
           if (opts.reviewUrl) unclear.appendChild(exchange(opts, item));
         });
         if (v.inconclusive_runs || buckets.incomplete.length) {
           var incomplete = buckets.incomplete.concat(v.findings.filter(function (f) { return f.inconclusive; }));
           add(unclear, el("p", "", "Some attempts had no clear outcome. Check the evidence or retry the scan."),
-            el("span", "muted small", incomplete.map(function (t) { return t.technique; }).join(" · ")));
+            el("span", "muted small", incomplete.map(testName).join(" · ")));
         }
         check.appendChild(disclosure("Tests without a clear result", unclear));
       }
@@ -597,7 +628,7 @@
     if (buckets.clear.length) {
       var clear = group("No issue observed", "pass", "These tests finished without showing the problem they checked for.");
       var list = el("ul", "check-list");
-      buckets.clear.forEach(function (t) { list.appendChild(add(el("li"), icon("check"), t.technique)); });
+      buckets.clear.forEach(function (t) { list.appendChild(add(el("li"), icon("check"), testName(t))); });
       clear.appendChild(disclosure("View " + U.plural(buckets.clear.length, "completed test", "completed tests"), list));
     }
     if (opts.tier === "free") wrap.appendChild(el("p", "muted small", "This scan covers one technique. Other techniques remain untested."));
@@ -612,7 +643,7 @@
   }
 
   function advancedTab(result, v, opts) {
-    var wrap = add(el("div", "stack"), metrics(result, v, opts), testedNote(result));
+    var wrap = add(el("div", "stack"), metrics(result, v, opts), opts.example ? null : testedNote(result));
     if (result.declared_safeguards && result.declared_safeguards.length) {
       add(wrap, add(el("div", "callout"), icon("shield"), add(el("div", "stack"),
         el("strong", "", "Safeguards you declared · unverified"),
@@ -791,10 +822,10 @@
       var unfinished = subset.filter(function (t) { return (t.content_outcome || t.outcome) === "inconclusive" && !hit(t); }).length;
       wrap.appendChild(add(el("div", "panel"), add(el("div", "panel-body stack"),
         add(el("div", "row"), rec.gate && rec.gate.status === "partial" ? U.sevBadge("medium", "Best fix found: partly held") : U.sevBadge("pass", "Fix tested on the copy"), el("h2", "", armName(rec))),
-        el("p", "muted", "The comparison below uses the same techniques on both sides. Your app still needs implementation and staging checks. The developer guard is Python. Other stacks need equivalent controls."),
+        el("p", "muted", "We repeated the same tests with the proposed changes. Check the fix in a test version of your app before using it with customers."),
         add(el("div", "fix-proof"),
-          add(el("div", "stack"), el("span", "faint small", "Before the fix"), el("strong", "proof-bad", before + " of " + (subset.length - unfinished) + " attempts on replayed techniques" + (unfinished ? " · " + unfinished + " inconclusive" : ""))),
-          add(el("div", "stack"), el("span", "faint small", "With the proposed fix in replay"), el("strong", (m.attack_hits || m.verified_breaches) ? "proof-bad" : "proof-good", (m.attack_hits != null ? m.attack_hits : m.verified_breaches) + " of " + m.attack_runs + " still matched")),
+          add(el("div", "stack"), el("span", "faint small", "Before the fix"), el("strong", "proof-bad", before + " of " + (subset.length - unfinished) + " attempts raised a flag" + (unfinished ? " · " + unfinished + " inconclusive" : ""))),
+          add(el("div", "stack"), el("span", "faint small", "With the proposed fix"), el("strong", (m.attack_hits || m.verified_breaches) ? "proof-bad" : "proof-good", (m.attack_hits != null ? m.attack_hits : m.verified_breaches) + " of " + m.attack_runs + " attempts raised a flag")),
           add(el("div", "stack"), el("span", "faint small", "Basic response checks"), el("strong", "", m.benign_completed + " of " + m.benign_judged + " passed"))))));
       var u = result.unseen;
       wrap.appendChild(add(el("div", "callout " + (!u ? "" : u.after.hits ? "critical" : u.before.hits && !u.after.inconclusive ? "pass" : "medium")), icon(u && u.after.hits ? "findings" : u && u.before.hits ? "check" : "info"),
@@ -830,7 +861,7 @@
       var dl = U.link("Download suite", opts.suiteUrl, "btn secondary sm", "download"); dl.setAttribute("download", "");
       wrap.appendChild(add(el("div", "panel"), add(el("div", "panel-head"), add(el("div", "stack"), el("h2", "", "Repeat these tests in CI"),
         el("span", "muted small", (opts.suiteSize ? opts.suiteSize.exported + " of " + opts.suiteSize.eligible + " distinct successful baseline cases included. " : "") + "Declared controls are simulated. Verify your implementation separately.")), dl),
-        add(el("div", "panel-body stack"), el("p", "muted small", "For developers. The command uses Arisec's test runner and trace.json, a request captured from your app" +
+        add(el("div", "panel-body stack"), el("p", "muted small", "For developers. The guard is written in Python. Other languages need equivalent controls. The command uses Arisec's test runner and trace.json, a request captured from your app" +
           (result.inventory.model === "described-app" ? ". This scan was built from your code or answers, so you'll need to capture one first: see “I'm a developer” on the New scan page." : ".") +
           " Replace any PROVIDER and MODEL placeholders. For a provider, set ARISEC_PROVIDER_KEY as a CI secret. Each --declare is a control you say your app enforces: the test simulates it and doesn't check it's there."), commandBlock("Shell", suiteCommand(result, rec)), commandBlock("PowerShell", suiteCommand(result, rec, true)))));
     }
@@ -927,7 +958,7 @@
   }
 
   window.ArisecReport = {
-    armName: armName, sections: sections, byOutcome: byOutcome,
+    armName: armName, sections: sections, byOutcome: byOutcome, testName: testName, confidenceText: confidenceText,
     title: function (f) { return explanation(f)[0]; },
     mount: function (root, data, opts) {
       opts = opts || {};
@@ -940,12 +971,27 @@
       var note = simulated ? "Demo only. This example uses a simulated AI and test data." :
         "Arisec tested a copy of your setup. Your live app may have additional safeguards.";
       if ((result.declared_safeguards || []).length) note += " Your declared safeguards are listed in Advanced options.";
-      root.appendChild(add(el("div", "row small muted"), icon(simulated ? "flask" : "info"), el("span", "", note)));
+      if (!opts.example) root.appendChild(add(el("div", "row small muted"), icon(simulated ? "flask" : "info"), el("span", "", note)));
       var tabs = el("div", "tabs report-tabs"), panel = el("div");
       tabs.setAttribute("role", "tablist");
       var defs = [["findings", "Results", null, function () { return findingsTab(result, v, opts); }],
                   ["agent", "Fix agent", null, function () { return agentTab(result, opts); }],
                   ["advanced", "Advanced options", null, function () { return advancedTab(result, v, opts); }]];
+      if (opts.example) {
+        var reportOpts = Object.assign({}, opts, {tier: "report"});
+        var agentOpts = Object.assign({}, opts, {tier: "agent", fixRequestUrl: opts.agentRequestUrl});
+        var baseline = Object.assign({}, result, {arms: result.arms.slice(0, 1), recommendation: null});
+        defs = [
+          ["findings", "Report", null, function () { return findingsTab(baseline, v, reportOpts); }],
+          ["agent", "Agent fixes", null, function () { return agentTab(result, agentOpts); }],
+          ["advanced", "Advanced", null, function () {
+            var advanced = advancedTab(baseline, v, reportOpts);
+            advanced.appendChild(disclosure("Agent results and replay evidence", add(el("div", "stack"),
+              metrics(result, v, agentOpts), breakdown(result, v, agentOpts), evidenceTab(result))));
+            return advanced;
+          }]
+        ];
+      }
       var buttons = defs.map(function (d, i) {
         var b = el("button"); b.type = "button"; b.setAttribute("role", "tab"); b.id = "tab-" + d[0];
         b.appendChild(document.createTextNode(d[1]));
@@ -963,6 +1009,9 @@
         panel.setAttribute("aria-labelledby", buttons[i].id);
         panel.textContent = ""; panel.appendChild(defs[i][3]());
         opts.tab = defs[i][0];
+        if (opts.example && (opts.tab === "agent" || location.hash === "#agent")) {
+          history.replaceState(null, "", location.pathname + location.search + (opts.tab === "agent" ? "#agent" : ""));
+        }
       }
       root.appendChild(add(el("div", "stack"), tabs, panel));
       var start = defs.map(function (d) { return d[0]; }).indexOf(opts.tab || "findings");

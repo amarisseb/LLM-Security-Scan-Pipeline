@@ -113,7 +113,7 @@
         var a = el("a", "result-link");
         a.href = "#/check/" + f.check_id + "?finding=" + encodeURIComponent(f.id);
         children.appendChild(add(a, single ? add(el("span", "stack"), el("strong", "", title),
-          el("span", "small muted", f.check_title + " · " + f.technique)) : el("span", "", f.technique),
+          el("span", "small muted", f.check_title + " · " + window.ArisecReport.testName(f))) : el("span", "", window.ArisecReport.testName(f)),
           single ? label : null, icon("chevron")));
       });
       if (!single) box.appendChild(add(el("details", "result-group queue-group"),
@@ -215,7 +215,7 @@
           return;
         }
         holder.appendChild(add(el("div", "panel"), table(["Severity", "Finding", "OWASP", "Matched", "Status", "Check"], list.map(function (f) {
-          return rowLink(add(el("tr"), td(U.sevBadge(f.severity)), td(add(el("span"), el("span", "", f.technique), el("span", "line2", f.title), el("span", "line2", f.confidence + " confidence · Exposure unverified")), "wrap"),
+          return rowLink(add(el("tr"), td(U.sevBadge(f.severity)), td(add(el("span"), el("span", "", window.ArisecReport.testName(f)), el("span", "line2", window.ArisecReport.title(f)), el("span", "line2", f.confidence + " confidence · Exposure unverified")), "wrap"),
             td(add.apply(null, [el("span", "row")].concat(f.owasp.map(function (x) { return el("span", "tag", x); })))), td(U.rate(f.successes, f.runs)), td(findingStatus(f)),
             td(add(el("span"), el("span", "", f.check_title), el("span", "line2", U.ago(f.created_at) + " · View evidence")))), "#/check/" + f.check_id + "?finding=" + encodeURIComponent(f.id));
         }))));
@@ -437,9 +437,11 @@
     var codeOut = el("div", "stack"), errC = el("p", "error-text"); errC.setAttribute("role", "alert");
     var codePanel = add(el("div", "dropzone code-intake"),
       add(el("div", "stack"), el("strong", "", "Upload your app's code"),
-        el("span", "muted small", "Arisec finds where your app uses AI, how it's set up and what it can do. Your code is read once in memory, never run and never kept, and you'll see every file we read."),
+        el("span", "muted small", "We read the ZIP in memory and discard it without running your code. Review the files and AI setup before scanning."),
         el("span", "muted small", "Only the parts that use AI are needed. If you'd rather not share everything, zip just the folders that talk to your AI (often the server, API or functions folder).")),
       add(el("div", "row"), zipBtn, zip),
+      add(el("p", "muted small"), "No access to your live app or automatic code changes. ",
+        U.link("What we keep", "/privacy", "small")),
       add(el("details", "help"), el("summary", "", "How do I get a .zip of my code?"),
         add(el("div"), add(el("ul"),
           el("li", "", "Code on GitHub, GitLab or Bitbucket: open the repository and choose Download ZIP (on GitLab and Bitbucket it's under the download or … menu)."),
@@ -529,7 +531,7 @@
     var demoBox = add(el("div", "between panel demo-choice"),
       add(el("div", "stack"), el("strong", "", "Try the demo"), el("span", "muted small", "Simulated · No API key · Keeps your free scan available")), exampleBtn);
     add(s1.querySelector(".content"), previewNote, demoBox, session.demo_only ? null :
-      add(el("div", "stack"), el("p", "muted small", "Use test data. Remove credentials and .env files first. We discard the ZIP. Reviewed instructions, file references and findings stay with a scan for " + session.retention_days + " days. Your selected model provider receives the test request."),
+      add(el("div", "stack"), el("p", "muted small", "Use test data. Remove credentials and .env files first. We keep your reviewed setup, file references and results for " + session.retention_days + " days. You can delete a scan sooner. Your selected model provider receives the test request."),
         uploadPanel, fallback, devPanel), result1);
     var controls = el("div", "check-grid");
     function declarations() {

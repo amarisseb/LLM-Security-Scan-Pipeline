@@ -87,6 +87,10 @@ class Reviews(web.WebCase):
         self.assertEqual(page.status_code, 200)
         self.assertIn("no independent estimate", page.text)
         self.assertIn("576 examples", page.text)
+        self.assertIn("Join the validation pilot", page.text)
+        self.assertIn("separate permission", page.text)
+        self.assertNotIn("%%", page.text)
+        self.assertEqual(self.client.head("/trust").status_code, 200)
         self.assertIn('href="/trust"', self.client.get("/").text)
         self.assertIn("optional feedback", self.client.get("/privacy").text)
 

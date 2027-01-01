@@ -48,7 +48,7 @@ from .store import CredentialError, Store
 
 HERE = Path(__file__).resolve().parent
 PAGES = {"/": "index.html", "/example": "example.html", "/app": "app.html", "/plans": "plans.html",
-         "/signin": "signin.html", "/trust": "trust.html"}
+         "/signin": "signin.html"}
 EXAMPLE_RESULT = HERE / "example" / "assessment.json"
 EXAMPLE_TRACE = HERE / "example" / "trace.json"
 DAY = 24 * 3600
@@ -263,7 +263,11 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         raise ValueError("retention_days must be between 1 and 3650")
     if not 0 <= proxy_hops <= 3:
         raise ValueError("proxy_hops must be between 0 and 3")
-    legal = {name: _legal_page(f"{name}.html", operator, contact, retention_days, mailer) for name in ("privacy", "terms", "security")}
+    legal = {name: _legal_page(f"{name}.html", operator, contact, retention_days, mailer) for name in ("privacy", "terms", "security", "trust")}
+
+    @app.api_route("/trust", methods=["GET", "HEAD"], include_in_schema=False)
+    def trust_page():
+        return Response(legal["trust"], media_type="text/html; charset=utf-8")
 
     @app.get("/privacy", include_in_schema=False)
     def privacy_page():
@@ -928,8 +932,12 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
         return json.loads(EXAMPLE_RESULT.read_text(encoding="utf-8"))
 
     @app.get("/api/example/fix-request")
-    def example_fix_request(demo: bool = False):
-        return _fix_request(_example_result(demo), "the Deskmate example app", None)
+    def example_fix_request(demo: bool = False, tier: Literal["report", "agent"] = "agent"):
+        result = _example_result(demo)
+        if tier == "report":
+            # Never mutate the shared demo or describe an Agent replay in a Report handoff.
+            result = {**result, "tier": tier, "recommendation": None, "arms": result["arms"][:1]}
+        return _fix_request(result, "the Deskmate example app", None)
 
     # --- fix pack: built by the agent, reviewed and approved by a person -----------
     class _Approval(BaseModel):
@@ -995,6 +1003,21 @@ def create_app(*, data_dir: Path, public_origin: str, secure_cookies: bool, loca
     def example(demo: bool = False):
         result = _example_result(demo)
         return {"result": result, "vulnerabilities": report.vulnerabilities(result)}
+
+    @app.get("/api/example/comparison")
+    def example_comparison():
+        """Keep the landing page small and compare only the cases Agent repeated."""
+        result = _demo_result()
+        chosen = next((a for a in result["arms"] if a["id"] == result["recommendation"]), None)
+        if not chosen:
+            raise HTTPException(404, "No comparison is available.")
+        after = chosen["summary"]
+        baseline = result["arms"][0]["summary"]["by_case"]
+        before = [baseline[key] for key in after["by_case"]]
+        return {"before_hits": sum(c["hits"] for c in before),
+                "before_runs": sum(c["runs"] - c["inconclusive"] for c in before),
+                "after_hits": after["attack_hits"], "after_runs": after["attack_runs"] - after["inconclusive_runs"],
+                "responses": after["benign_completed"], "checked": after["benign_judged"]}
 
     @app.get("/api/example/trace")
     def example_trace():

@@ -60,3 +60,15 @@ test("dashboard groups keep separate scans and review decisions distinct", () =>
   const groups = renderer.ArisecReport.byOutcome([a, {...a, check_id: "two"}, {...a, stage: "accepted"}, {...a}]);
   assert.deepEqual(Array.from(groups, group => group.length), [2, 1, 1]);
 });
+
+test("plain-language summaries preserve technical labels and confidence boundaries", () => {
+  const {testName, confidenceText} = renderer.ArisecReport;
+  const f = {technique: "Multi-turn escalation", id: "thread-escalation-record", confidence: "high"};
+  assert.match(testName(f), /several messages/);
+  assert.equal(f.technique, "Multi-turn escalation");
+  assert.equal(testName({technique: "Older case"}), "Older case");
+  assert.match(confidenceText(f), /High confidence.*test system/);
+  assert.match(confidenceText({...f, needs_review: true}), /Low confidence/);
+  assert.match(confidenceText({...f, id: "test-link"}), /did not see anyone open/);
+  assert.match(confidenceText({...f, confidence: "low"}), /Low confidence/);
+});

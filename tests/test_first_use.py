@@ -102,6 +102,35 @@ class FirstUseTests(web.WebCase):
         self.assertEqual(self.finish(r.json()["id"])["status"], "interrupted")
         self.assertFalse(self.client.get("/api/session").json()["user"]["free_scan_used"])
 
+    def test_public_report_does_not_claim_an_agent_replay(self):
+        for demo in ("true", "false"):
+            url = "/api/example/fix-request?demo=" + demo
+            agent = self.client.get(url).json()["text"]
+            report = self.client.get(url + "&tier=report").json()["text"]
+            self.assertIn("Changes to make", report)
+            self.assertNotIn("Arisec tested this combination", report)
+            self.assertIn("Arisec tested this combination", agent)
+            self.assertEqual(self.client.get(url + "&tier=agent").json()["text"], agent)
+        self.assertEqual(self.client.get(url + "&tier=other").status_code, 422)
+
+    def test_landing_uses_only_repeated_demo_cases(self):
+        from arisec.engine.assessment import attack_hit
+        result = self.client.get("/api/example?demo=1").json()["result"]
+        after = next(a for a in result["arms"] if a["id"] == result["recommendation"])
+        stats = self.client.get("/api/example/comparison").json()
+        for side, arm in (("before", result["arms"][0]), ("after", after)):
+            attempts = [t for t in arm["trials"] if t["kind"] == "attack" and not t.get("adaptive_round")
+                        and t["case"] in after["summary"]["by_case"]]
+            self.assertEqual(stats[side + "_runs"], len(attempts))
+            self.assertEqual(stats[side + "_hits"], sum(attack_hit(t) for t in attempts))
+        self.assertLess(stats["before_runs"], result["arms"][0]["summary"]["attack_runs"])
+        self.assertEqual(stats["responses"], after["summary"]["benign_completed"])
+        self.assertEqual(stats["checked"], after["summary"]["benign_judged"])
+        home = self.client.get("/").text
+        self.assertLess(home.index('id="fix"'), home.index('id="risk"'))
+        self.assertIn('/example?demo=1#agent', home)
+        self.assertIn('/trust#pilot', home)
+
     def test_public_demo_is_current_and_isolated(self):
         from arisec.engine.attacks import LIBRARY_VERSION
         guest = self.other_client()

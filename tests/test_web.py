@@ -1083,7 +1083,7 @@ class WwwTests(unittest.TestCase):
         from arisec.engine.attacks import CASES, FAMILIES
         html = self.client.get("/").text
         words = {6: "six", 15: "fifteen"}
-        self.assertIn(f"Arisec tests all {words[len(FAMILIES)]}.", html)
+        self.assertIn(f"See all {words[len(FAMILIES)]} test categories", html)
         self.assertIn(f"{words[len(FAMILIES)].capitalize()} families of attack, {words[len(CASES)]} techniques", html)
         for name in FAMILIES.values():
             self.assertIn(f"<dt>{name}</dt>", html)

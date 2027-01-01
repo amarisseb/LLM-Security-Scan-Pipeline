@@ -18,6 +18,7 @@
       <label class="field" id="email-field"><span class="lbl">Work email</span><input class="input" id="email" type="email" autocomplete="email" required></label>
       <label class="field" id="password-field"><span class="lbl" id="password-label">Password</span><input class="input" id="password" type="password" autocomplete="current-password" minlength="12" required><span class="hint" id="pw-hint" hidden>At least 12 characters.</span></label>
       <label class="checkbox small" id="signup-terms" hidden><input type="checkbox" id="accept-terms"><span>I agree to the <a href="/terms">terms of use</a>, including only testing AI I'm authorised to test, and I've read the <a href="/privacy">privacy notice</a>.</span></label>
+      <p class="muted small" id="signup-privacy" hidden>Use test data. Arisec checks a copy and never changes your live app. You can delete scans at any time.</p>
       <p class="error-text" id="auth-error" role="alert"></p>
       <label class="field" id="code-field" hidden><span class="lbl">6-digit code</span><input class="input" id="login-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="9"></label>
       <button class="btn lg" type="submit" id="auth-submit">Sign in</button>
